@@ -297,7 +297,18 @@ def upload_source_file(
     file: UploadFile,
     file_type: str,
     borehole_id: int | None,
+    client_photo_id: str | None = None,
 ) -> SourceFile:
+    if client_photo_id and borehole_id is not None:
+        existing = db.execute(
+            select(SourceFile).where(
+                SourceFile.borehole_id == borehole_id,
+                SourceFile.client_photo_id == client_photo_id,
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            return existing
+
     settings = get_settings()
     if settings.upload_root is None:
         raise RuntimeError("Upload root is not configured")
@@ -322,6 +333,7 @@ def upload_source_file(
             "storage_mode": "local",
             "size_bytes": target_path.stat().st_size,
         },
+        client_photo_id=client_photo_id,
     )
     db.add(source_file)
     db.commit()

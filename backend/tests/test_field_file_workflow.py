@@ -163,3 +163,64 @@ def test_field_create_capture_upload_merge_and_export(field_client):
             workbook = load_workbook(BytesIO(download.content), read_only=True)
             assert workbook.active.max_row == 4
             workbook.close()
+
+
+def test_photo_upload_idempotency(field_client):
+    """Uploading the same photo twice with the same client_photo_id returns the
+    existing record and creates exactly one source file."""
+    client, repo, runtime = field_client
+    field_headers = _login(client, "field", "field123")
+    borehole_id = _borehole(client, field_headers)
+
+    photo_bytes = b"corebox-photo-bytes"
+    client_photo_id = "1731234567-abcd1234"
+
+    first = client.post(
+        "/api/mobile/uploads", headers=field_headers,
+        data={"borehole_id": str(borehole_id), "file_type": "corebox_image", "client_photo_id": client_photo_id},
+        files={"file": ("IMG_20261127_081500.jpg", photo_bytes, "image/jpeg")},
+    )
+    assert first.status_code == 200, first.text
+    first_id = first.json()["id"]
+
+    # Replay the same upload (simulates a lost response followed by retry).
+    second = client.post(
+        "/api/mobile/uploads", headers=field_headers,
+        data={"borehole_id": str(borehole_id), "file_type": "corebox_image", "client_photo_id": client_photo_id},
+        files={"file": ("IMG_20261127_081500.jpg", photo_bytes, "image/jpeg")},
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["id"] == first_id
+
+    # Only one source file record and one stored file on disk.
+    files = client.get(f"/api/imports/source-files?borehole_id={borehole_id}").json()
+    assert len(files) == 1
+    assert files[0]["id"] == first_id
+    assert len(list((runtime / "uploads" / f"borehole-{borehole_id}").iterdir())) == 1
+
+
+def test_photo_upload_without_client_id_creates_distinct_records(field_client):
+    """Uploads without client_photo_id each create a new source file (no dedup)."""
+    client, _, runtime = field_client
+    field_headers = _login(client, "field", "field123")
+    borehole_id = _borehole(client, field_headers)
+
+    photo_bytes = b"corebox-photo-bytes"
+
+    first = client.post(
+        "/api/mobile/uploads", headers=field_headers,
+        data={"borehole_id": str(borehole_id), "file_type": "corebox_image"},
+        files={"file": ("IMG_001.jpg", photo_bytes, "image/jpeg")},
+    )
+    assert first.status_code == 200, first.text
+
+    second = client.post(
+        "/api/mobile/uploads", headers=field_headers,
+        data={"borehole_id": str(borehole_id), "file_type": "corebox_image"},
+        files={"file": ("IMG_001.jpg", photo_bytes, "image/jpeg")},
+    )
+    assert second.status_code == 200, second.text
+    assert first.json()["id"] != second.json()["id"]
+
+    files = client.get(f"/api/imports/source-files?borehole_id={borehole_id}").json()
+    assert len(files) == 2

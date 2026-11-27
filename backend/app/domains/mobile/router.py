@@ -139,10 +139,13 @@ def upload_mobile_file(
     file: UploadFile = File(...),
     file_type: str = Form(...),
     borehole_id: int | None = Form(default=None),
+    client_photo_id: str | None = Form(default=None),
     db: Session = Depends(get_db),
     user=Depends(current_user),
 ) -> dict:
-    source_file = upload_source_file(db, file=file, file_type=file_type, borehole_id=borehole_id)
+    source_file = upload_source_file(
+        db, file=file, file_type=file_type, borehole_id=borehole_id, client_photo_id=client_photo_id
+    )
     publish_workbench_event(
         "workbench.mobile.file_uploaded",
         borehole_id=source_file.borehole_id,

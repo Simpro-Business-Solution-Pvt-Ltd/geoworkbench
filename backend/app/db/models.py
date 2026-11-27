@@ -308,6 +308,14 @@ class QualitySettings(Base):
 
 class SourceFile(Base):
     __tablename__ = "source_files"
+    __table_args__ = (
+        Index(
+            "uq_source_files_borehole_client_photo",
+            "borehole_id",
+            "client_photo_id",
+            unique=True,
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     borehole_id: Mapped[int | None] = mapped_column(ForeignKey("boreholes.id"), nullable=True, index=True)
@@ -317,6 +325,7 @@ class SourceFile(Base):
     storage_path: Mapped[str] = mapped_column(String(500))
     status: Mapped[str] = mapped_column(String(80), default="uploaded", index=True)
     file_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    client_photo_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
     uploaded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )

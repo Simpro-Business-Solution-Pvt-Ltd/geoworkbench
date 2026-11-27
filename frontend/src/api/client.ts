@@ -425,6 +425,7 @@ export async function uploadMobileFile(payload: {
   borehole_id: number | null;
   file_type: string;
   file: File;
+  client_photo_id?: string;
 }): Promise<{
   id: number;
   borehole_id: number | null;
@@ -437,6 +438,9 @@ export async function uploadMobileFile(payload: {
   form.append("file_type", payload.file_type);
   if (payload.borehole_id !== null) {
     form.append("borehole_id", String(payload.borehole_id));
+  }
+  if (payload.client_photo_id) {
+    form.append("client_photo_id", payload.client_photo_id);
   }
   const token = getAuthToken();
   const response = await fetch(`${API_BASE}/mobile/uploads`, {

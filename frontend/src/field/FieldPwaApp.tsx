@@ -493,6 +493,7 @@ export function FieldPwaApp() {
             borehole_id: item.boreholeId,
             file_type: item.fileType,
             file: new File([item.file], item.name, { type: item.file.type }),
+            client_photo_id: item.id,
           });
           sent += 1;
           await removePhotoItem(item.id);
@@ -532,6 +533,16 @@ export function FieldPwaApp() {
       await removePhotoItem(id);
       setPhotos((current) => current.filter((entry) => entry.id !== id));
       void refreshStorageWarning();
+    })();
+  };
+
+  const retryPhoto = (id: string) => {
+    void (async () => {
+      await setPhotoItemState(id, "waiting");
+      setPhotos((current) =>
+        current.map((entry) => (entry.id === id ? { ...entry, state: "waiting" as const, lastError: undefined } : entry)),
+      );
+      void flushPhotoQueue();
     })();
   };
 
@@ -925,9 +936,14 @@ export function FieldPwaApp() {
                     : "saved on this device"}
                 </em>
                 {photo.state === "rejected" && (
-                  <button type="button" className="field-small-button" onClick={() => discardPhoto(photo.id)}>
-                    Discard
-                  </button>
+                  <>
+                    <button type="button" className="field-small-button" onClick={() => retryPhoto(photo.id)}>
+                      Retry
+                    </button>
+                    <button type="button" className="field-small-button" onClick={() => discardPhoto(photo.id)}>
+                      Discard
+                    </button>
+                  </>
                 )}
               </div>
             ))}
