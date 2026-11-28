@@ -222,6 +222,42 @@ class CorrectionAuditOut(BaseModel):
     after_values: dict
 
 
+class RevisionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    revision_number: int
+    created_by: str
+    created_at: datetime
+    change_reason: str | None
+
+
+class RevisionCompareFieldDiff(BaseModel):
+    interval_id: str
+    field: str
+    before: object | None
+    after: object | None
+
+
+class RevisionCompareIntervalDiff(BaseModel):
+    interval_id: str
+    interval_label: str
+    from_depth: float
+    to_depth: float
+    fields: list[RevisionCompareFieldDiff]
+
+
+class RevisionCompareOut(BaseModel):
+    from_revision: int
+    to_revision: int
+    changed_intervals: list[RevisionCompareIntervalDiff]
+    total_changed_fields: int
+
+
+class RevisionRestoreRequest(BaseModel):
+    change_reason: str | None = None
+
+
 class BoreholeWorkbenchOut(BaseModel):
     id: int
     code: str
@@ -245,3 +281,4 @@ class BoreholeWorkbenchOut(BaseModel):
     field_submissions: list[FieldSubmissionOut]
     source_files: list[SourceFileOut]
     correction_audits: list[CorrectionAuditOut] = []
+    revisions: list[RevisionOut] = []

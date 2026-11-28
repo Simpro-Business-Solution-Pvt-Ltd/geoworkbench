@@ -6,6 +6,7 @@ from copy import deepcopy
 
 from app.db.models import (
     Borehole,
+    BoreholeRevision,
     CoreImage,
     CorrectionAudit,
     Curve,
@@ -28,6 +29,10 @@ from app.domains.boreholes.schemas import (
     CorrectionAuditOut,
     DisplayLayoutOut,
     LithologyIntervalPatch,
+    RevisionCompareFieldDiff,
+    RevisionCompareIntervalDiff,
+    RevisionCompareOut,
+    RevisionOut,
 )
 from app.domains.display_layouts.defaults import default_borehole_layout
 from app.services.las_import import display_curve_samples
@@ -275,6 +280,13 @@ def get_workbench(db: Session, borehole_id: int, display_layout_id: int | None =
             .order_by(CorrectionAudit.changed_at.desc(), CorrectionAudit.id.desc())
         )
     )
+    revisions = list(
+        db.scalars(
+            select(BoreholeRevision)
+            .where(BoreholeRevision.borehole_id == borehole.id)
+            .order_by(BoreholeRevision.revision_number)
+        )
+    )
     return BoreholeWorkbenchOut(
         id=borehole.id,
         code=borehole.code,
@@ -326,6 +338,7 @@ def get_workbench(db: Session, borehole_id: int, display_layout_id: int | None =
         field_submissions=sorted(borehole.field_submissions, key=lambda item: item.id),
         source_files=sorted(borehole.source_files, key=lambda item: item.id),
         correction_audits=[CorrectionAuditOut.model_validate(item) for item in correction_audits],
+        revisions=[RevisionOut.model_validate(r) for r in revisions],
     )
 
 
@@ -457,6 +470,8 @@ def update_lithology_interval(
                 after_values={**after_values, "attributes": interval.attributes},
             )
         )
+        db.flush()
+        _create_revision(db, interval.borehole_id, actor, f"Correction to {interval.id}")
     db.add(interval)
     db.commit()
     db.refresh(interval)
@@ -592,3 +607,175 @@ def approve_borehole_for_export(db: Session, borehole_id: int) -> BoreholeStatus
         workflow_status=borehole.workflow_status,
         message="Borehole approved for export.",
     )
+
+
+def _snapshot_intervals(db: Session, borehole_id: int) -> dict:
+    intervals = list(
+        db.scalars(
+            select(LithologyInterval)
+            .where(LithologyInterval.borehole_id == borehole_id)
+            .order_by(LithologyInterval.from_depth)
+        )
+    )
+    return {
+        "intervals": [
+            {
+                "id": i.id,
+                "from_depth": i.from_depth,
+                "to_depth": i.to_depth,
+                "lithology_code": i.lithology_code,
+                "lithology_label": i.lithology_label,
+                "display_color": i.display_color,
+                "logged_color": i.logged_color,
+                "seam_name": i.seam_name,
+                "recovery": i.recovery,
+                "recovery_percent": i.recovery_percent,
+                "rqd": i.rqd,
+                "structural_features": i.structural_features,
+                "remark": i.remark,
+                "image_box": i.image_box,
+                "image_file": i.image_file,
+                "attributes": i.attributes,
+            }
+            for i in intervals
+        ]
+    }
+
+
+def _create_revision(db: Session, borehole_id: int, actor: str, change_reason: str | None) -> BoreholeRevision:
+    max_rev = db.scalar(
+        select(func.max(BoreholeRevision.revision_number)).where(BoreholeRevision.borehole_id == borehole_id)
+    )
+    next_number = (max_rev or 0) + 1
+    snapshot = _snapshot_intervals(db, borehole_id)
+    revision = BoreholeRevision(
+        borehole_id=borehole_id,
+        revision_number=next_number,
+        created_by=actor,
+        change_reason=change_reason,
+        snapshot=snapshot,
+    )
+    db.add(revision)
+    db.flush()
+    return revision
+
+
+def list_revisions(db: Session, borehole_id: int) -> list[RevisionOut]:
+    borehole = db.get(Borehole, borehole_id)
+    if borehole is None:
+        raise ValueError("Borehole not found")
+    revisions = list(
+        db.scalars(
+            select(BoreholeRevision)
+            .where(BoreholeRevision.borehole_id == borehole_id)
+            .order_by(BoreholeRevision.revision_number)
+        )
+    )
+    return [RevisionOut.model_validate(r) for r in revisions]
+
+
+def compare_revisions(db: Session, borehole_id: int, from_rev: int, to_rev: int) -> RevisionCompareOut:
+    borehole = db.get(Borehole, borehole_id)
+    if borehole is None:
+        raise ValueError("Borehole not found")
+    rev_from = db.scalar(
+        select(BoreholeRevision).where(
+            BoreholeRevision.borehole_id == borehole_id,
+            BoreholeRevision.revision_number == from_rev,
+        )
+    )
+    rev_to = db.scalar(
+        select(BoreholeRevision).where(
+            BoreholeRevision.borehole_id == borehole_id,
+            BoreholeRevision.revision_number == to_rev,
+        )
+    )
+    if rev_from is None:
+        raise ValueError(f"Revision {from_rev} not found")
+    if rev_to is None:
+        raise ValueError(f"Revision {to_rev} not found")
+
+    intervals_from = {i["id"]: i for i in rev_from.snapshot.get("intervals", [])}
+    intervals_to = {i["id"]: i for i in rev_to.snapshot.get("intervals", [])}
+    all_ids = set(intervals_from.keys()) | set(intervals_to.keys())
+
+    changed_intervals: list[RevisionCompareIntervalDiff] = []
+    total_changed = 0
+    for interval_id in sorted(all_ids):
+        before = intervals_from.get(interval_id, {})
+        after = intervals_to.get(interval_id, {})
+        ref = after or before
+        field_diffs: list[RevisionCompareFieldDiff] = []
+        fields = [
+            "from_depth", "to_depth", "lithology_code", "lithology_label",
+            "display_color", "logged_color", "seam_name", "recovery",
+            "recovery_percent", "rqd", "structural_features", "remark",
+            "image_box", "image_file",
+        ]
+        for field in fields:
+            b_val = before.get(field)
+            a_val = after.get(field)
+            if b_val != a_val:
+                field_diffs.append(RevisionCompareFieldDiff(interval_id=interval_id, field=field, before=b_val, after=a_val))
+        if field_diffs:
+            total_changed += len(field_diffs)
+            changed_intervals.append(
+                RevisionCompareIntervalDiff(
+                    interval_id=interval_id,
+                    interval_label=ref.get("lithology_label", interval_id),
+                    from_depth=ref.get("from_depth", 0.0),
+                    to_depth=ref.get("to_depth", 0.0),
+                    fields=field_diffs,
+                )
+            )
+
+    return RevisionCompareOut(
+        from_revision=from_rev,
+        to_revision=to_rev,
+        changed_intervals=changed_intervals,
+        total_changed_fields=total_changed,
+    )
+
+
+def restore_revision(
+    db: Session, borehole_id: int, revision_number: int, actor: str, change_reason: str | None = None
+) -> BoreholeRevision:
+    borehole = db.get(Borehole, borehole_id)
+    if borehole is None:
+        raise ValueError("Borehole not found")
+    target = db.scalar(
+        select(BoreholeRevision).where(
+            BoreholeRevision.borehole_id == borehole_id,
+            BoreholeRevision.revision_number == revision_number,
+        )
+    )
+    if target is None:
+        raise ValueError(f"Revision {revision_number} not found")
+
+    target_intervals = {i["id"]: i for i in target.snapshot.get("intervals", [])}
+    current_intervals = list(
+        db.scalars(
+            select(LithologyInterval).where(LithologyInterval.borehole_id == borehole_id)
+        )
+    )
+    current_by_id = {i.id: i for i in current_intervals}
+
+    for interval_id, target_data in target_intervals.items():
+        interval = current_by_id.get(interval_id)
+        if interval is None:
+            continue
+        for field in [
+            "from_depth", "to_depth", "lithology_code", "lithology_label",
+            "display_color", "logged_color", "seam_name", "recovery",
+            "recovery_percent", "rqd", "structural_features", "remark",
+            "image_box", "image_file",
+        ]:
+            if field in target_data:
+                setattr(interval, field, target_data[field])
+
+    db.flush()
+    reason = change_reason or f"Restore to revision {revision_number}"
+    new_revision = _create_revision(db, borehole_id, actor, reason)
+    db.commit()
+    db.refresh(new_revision)
+    return new_revision
