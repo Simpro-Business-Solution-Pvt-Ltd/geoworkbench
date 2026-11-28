@@ -29,7 +29,7 @@ def test_revision_created_on_correction() -> None:
 
         update_lithology_interval(
             db, interval.id,
-            LithologyIntervalPatch(remark="Corrected depth"),
+            LithologyIntervalPatch(change_reason="Corrected depth", remark="Corrected depth"),
             actor="Geologist A",
         )
 
@@ -50,12 +50,12 @@ def test_revisions_are_numbered_in_order() -> None:
 
         update_lithology_interval(
             db, interval.id,
-            LithologyIntervalPatch(remark="First correction"),
+            LithologyIntervalPatch(change_reason="First correction", remark="First correction"),
             actor="Geologist A",
         )
         update_lithology_interval(
             db, interval.id,
-            LithologyIntervalPatch(remark="Second correction"),
+            LithologyIntervalPatch(change_reason="Second correction", remark="Second correction"),
             actor="Geologist B",
         )
 
@@ -76,7 +76,7 @@ def test_compare_shows_changed_fields() -> None:
 
         update_lithology_interval(
             db, interval.id,
-            LithologyIntervalPatch(lithology_code="COAL", lithology_label="Coal", remark="Now coal"),
+            LithologyIntervalPatch(change_reason="Now coal", lithology_code="COAL", lithology_label="Coal", remark="Now coal"),
             actor="Geologist A",
         )
 
@@ -87,7 +87,7 @@ def test_compare_shows_changed_fields() -> None:
 
         update_lithology_interval(
             db, interval.id,
-            LithologyIntervalPatch(lithology_code="SH", lithology_label="Shale", remark="Back to shale"),
+            LithologyIntervalPatch(change_reason="Back to shale", lithology_code="SH", lithology_label="Shale", remark="Back to shale"),
             actor="Geologist B",
         )
 
@@ -113,7 +113,7 @@ def test_compare_same_revision() -> None:
         interval = _seed_interval(db)
         update_lithology_interval(
             db, interval.id,
-            LithologyIntervalPatch(remark="Some note"),
+            LithologyIntervalPatch(change_reason="Some note", remark="Some note"),
             actor="Geologist A",
         )
         result = compare_revisions(db, interval.borehole_id, 1, 1)
@@ -130,12 +130,12 @@ def test_compare_multiple_interval_changes() -> None:
 
         update_lithology_interval(
             db, interval1.id,
-            LithologyIntervalPatch(remark="Note on first"),
+            LithologyIntervalPatch(change_reason="Note on first", remark="Note on first"),
             actor="Geologist A",
         )
         update_lithology_interval(
             db, interval2.id,
-            LithologyIntervalPatch(remark="Note on second"),
+            LithologyIntervalPatch(change_reason="Note on second", remark="Note on second"),
             actor="Geologist A",
         )
 
@@ -151,7 +151,7 @@ def test_compare_multiple_interval_changes() -> None:
         # Now change interval1 in rev 3; comparing rev 1 vs rev 3 shows both
         update_lithology_interval(
             db, interval1.id,
-            LithologyIntervalPatch(remark="Updated first"),
+            LithologyIntervalPatch(change_reason="Updated first", remark="Updated first"),
             actor="Geologist B",
         )
         result = compare_revisions(db, interval1.borehole_id, 1, 3)
@@ -183,12 +183,12 @@ def test_restore_creates_new_revision() -> None:
 
         update_lithology_interval(
             db, interval.id,
-            LithologyIntervalPatch(remark="Original note"),
+            LithologyIntervalPatch(change_reason="Original note", remark="Original note"),
             actor="Geologist A",
         )
         update_lithology_interval(
             db, interval.id,
-            LithologyIntervalPatch(remark="Changed note"),
+            LithologyIntervalPatch(change_reason="Changed note", remark="Changed note"),
             actor="Geologist B",
         )
 
@@ -212,12 +212,12 @@ def test_restore_applies_values() -> None:
 
         update_lithology_interval(
             db, interval.id,
-            LithologyIntervalPatch(remark="First", lithology_code="COAL", lithology_label="Coal"),
+            LithologyIntervalPatch(change_reason="First", remark="First", lithology_code="COAL", lithology_label="Coal"),
             actor="Geologist A",
         )
         update_lithology_interval(
             db, interval.id,
-            LithologyIntervalPatch(remark="Second", lithology_code="SH", lithology_label="Shale"),
+            LithologyIntervalPatch(change_reason="Second", remark="Second", lithology_code="SH", lithology_label="Shale"),
             actor="Geologist B",
         )
 
@@ -237,7 +237,7 @@ def test_restore_is_audited() -> None:
         interval = _seed_interval(db)
         update_lithology_interval(
             db, interval.id,
-            LithologyIntervalPatch(remark="Note"),
+            LithologyIntervalPatch(change_reason="Note", remark="Note"),
             actor="Geologist A",
         )
 
@@ -257,17 +257,17 @@ def test_restore_preserves_all_history() -> None:
         interval = _seed_interval(db)
         update_lithology_interval(
             db, interval.id,
-            LithologyIntervalPatch(remark="v1"),
+            LithologyIntervalPatch(change_reason="v1", remark="v1"),
             actor="A",
         )
         update_lithology_interval(
             db, interval.id,
-            LithologyIntervalPatch(remark="v2"),
+            LithologyIntervalPatch(change_reason="v2", remark="v2"),
             actor="B",
         )
         update_lithology_interval(
             db, interval.id,
-            LithologyIntervalPatch(remark="v3"),
+            LithologyIntervalPatch(change_reason="v3", remark="v3"),
             actor="C",
         )
 
@@ -289,7 +289,7 @@ def test_restore_missing_revision_raises() -> None:
         interval = _seed_interval(db)
         update_lithology_interval(
             db, interval.id,
-            LithologyIntervalPatch(remark="Only one"),
+            LithologyIntervalPatch(change_reason="Only one", remark="Only one"),
             actor="A",
         )
         try:
@@ -309,7 +309,7 @@ def test_raw_imported_stays_in_first_revision_snapshot() -> None:
 
         update_lithology_interval(
             db, interval.id,
-            LithologyIntervalPatch(remark="Corrected"),
+            LithologyIntervalPatch(change_reason="Corrected", remark="Corrected"),
             actor="Geologist A",
         )
 
