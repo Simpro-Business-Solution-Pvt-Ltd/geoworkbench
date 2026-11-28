@@ -5,8 +5,8 @@ lithology intervals. Each revision captures the full state of all intervals
 so that list, compare, and restore operations can be performed without
 modifying or deleting prior data.
 
-Revision ID: 0014_borehole_revisions
-Revises: 0013_field_submission_idempotency
+Revision ID: 0015_borehole_revisions
+Revises: 0014_photo_upload_idempotency
 Create Date: 2026-11-28
 """
 
@@ -16,8 +16,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision: str = "0014_borehole_revisions"
-down_revision: Union[str, None] = "0013_field_submission_idempotency"
+revision: str = "0015_borehole_revisions"
+down_revision: Union[str, None] = "0014_photo_upload_idempotency"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
@@ -40,7 +40,7 @@ def upgrade() -> None:
                 "created_at",
                 sa.DateTime(timezone=True),
                 nullable=False,
-                server_default=sa.text("(datetime('now'))"),
+                server_default=sa.text("now()"),
             ),
             sa.Column("change_reason", sa.Text(), nullable=True),
             sa.Column("snapshot", sa.JSON(), nullable=False),
