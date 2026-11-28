@@ -77,6 +77,7 @@ import type {
   BoreholeCreate,
   BoreholeListItem,
   DisplayLayout,
+  ExportProfile,
   LithologyInterval,
   Permission,
   QualitySettings,
@@ -667,7 +668,12 @@ export function App() {
   const archiveExportProfile = useMutation({
     mutationFn: (payload: { profileId: number; archived: boolean; mapping: Record<string, unknown> }) =>
       setExportProfileArchived(payload.profileId, payload.archived, payload.mapping),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.exportProfiles }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData<ExportProfile[]>(queryKeys.exportProfiles, (old) =>
+        old ? old.map((p) => (p.id === updated.id ? updated : p)) : old,
+      );
+      queryClient.invalidateQueries({ queryKey: queryKeys.exportProfiles });
+    },
   });
   const uploadFile = useMutation({
     mutationFn: (payload: { file_type: string; file: File }) =>

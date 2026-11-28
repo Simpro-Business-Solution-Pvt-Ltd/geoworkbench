@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 
@@ -152,6 +152,12 @@ export function ExportCenter({
   const matchingProfiles = exportProfiles?.filter((profile) => profile.export_type === format) ?? [];
   const selectedProfile =
     matchingProfiles.find((profile) => profile.id === selectedProfileId) ?? matchingProfiles[0] ?? null;
+
+  useEffect(() => {
+    if (selectedProfileId && selectedProfile?.mapping?.status === "archived") {
+      setSelectedProfileId(null);
+    }
+  }, [selectedProfileId, selectedProfile?.mapping?.status]);
   const mappingRows = selectedProfile ? mappingRowsFromTemplate(selectedProfile.mapping) : EXPORT_MAPPINGS[exportType] ?? [];
   const sectionOptions = SECTION_OPTIONS[format] ?? SECTION_OPTIONS.corrected_lithology_xlsx;
   const includedSections = useMemo(
