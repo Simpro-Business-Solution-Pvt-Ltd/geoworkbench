@@ -18,6 +18,9 @@ from app.domains.boreholes.schemas import (
     DisplayLayoutPatch,
     LithologyIntervalOut,
     LithologyIntervalPatch,
+    RevisionCompareOut,
+    RevisionOut,
+    RevisionRestoreRequest,
 )
 
 router = APIRouter()
@@ -260,5 +263,50 @@ def approve_borehole_for_export(
             payload={"workflow_status": status.workflow_status},
         )
         return status
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/{borehole_id}/revisions", response_model=list[RevisionOut])
+def get_revisions(borehole_id: int, db: Session = Depends(get_db)) -> list[RevisionOut]:
+    try:
+        return service.list_revisions(db, borehole_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/{borehole_id}/revisions/compare", response_model=RevisionCompareOut)
+def compare_revisions_endpoint(
+    borehole_id: int,
+    from_revision: int,
+    to_revision: int,
+    db: Session = Depends(get_db),
+) -> RevisionCompareOut:
+    try:
+        return service.compare_revisions(db, borehole_id, from_revision, to_revision)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/{borehole_id}/revisions/{revision_number}/restore", response_model=RevisionOut)
+def restore_revision_endpoint(
+    borehole_id: int,
+    revision_number: int,
+    payload: RevisionRestoreRequest | None = None,
+    db: Session = Depends(get_db),
+    user=Depends(current_user),
+) -> RevisionOut:
+    try:
+        actor = user.display_name or user.username
+        reason = payload.change_reason if payload else None
+        new_revision = service.restore_revision(db, borehole_id, revision_number, actor, reason)
+        publish_workbench_event(
+            "workbench.revision.restored",
+            borehole_id=borehole_id,
+            entity="revision",
+            operation="restored",
+            payload={"revision_number": new_revision.revision_number, "actor": actor},
+        )
+        return RevisionOut.model_validate(new_revision)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

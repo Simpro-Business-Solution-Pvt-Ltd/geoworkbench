@@ -154,6 +154,9 @@ class Borehole(Base):
     export_jobs: Mapped[list["ExportJob"]] = relationship(
         back_populates="borehole", cascade="all, delete-orphan"
     )
+    revisions: Mapped[list["BoreholeRevision"]] = relationship(
+        back_populates="borehole", cascade="all, delete-orphan"
+    )
 
 
 class LithologyInterval(Base):
@@ -367,6 +370,25 @@ class ExportJob(Base):
     )
 
     borehole: Mapped[Borehole] = relationship(back_populates="export_jobs")
+
+
+class BoreholeRevision(Base):
+    __tablename__ = "borehole_revisions"
+    __table_args__ = (
+        Index("ix_borehole_revisions_borehole_number", "borehole_id", "revision_number"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    borehole_id: Mapped[int] = mapped_column(ForeignKey("boreholes.id"), index=True)
+    revision_number: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[str] = mapped_column(String(160), default="system")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+    change_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    snapshot: Mapped[dict] = mapped_column(JSON)
+
+    borehole: Mapped[Borehole] = relationship(back_populates="revisions")
 
 
 class CorrelationObservation(Base):
