@@ -51,7 +51,7 @@ export function ImageTrack({ data, track, context }: Props) {
         </div>
       )}
       {visibleImages.map((preparedImage) => {
-        const { image, fromDepth, toDepth } = preparedImage;
+        const { image, fromDepth, toDepth, depthSource } = preparedImage;
         const renderModel = resolveCoreImageRenderModel(preparedImage, scale);
         if (!renderModel) return null;
 
@@ -59,14 +59,15 @@ export function ImageTrack({ data, track, context }: Props) {
         const canShowImage = canShowPreparedCoreImage(image);
         const displayUrl = shouldLoadImage ? coreImageDisplayUrl(image, renderModel.mode) : null;
         const overviewLaneCount = stripLaneCount(image.strip_metadata);
+        const sourceLabel = depthSource === "inferred" ? " (inferred)" : depthSource === "tray_label" ? " (tray label)" : "";
         return (
           <button
             type="button"
             className={`core-strip core-strip-${renderModel.mode} core-strip-${renderModel.assetKind} ${shouldLoadImage && canShowImage ? "loaded" : "deferred"}`}
             key={image.box_number}
             style={scale.intervalToStyle(renderModel.displayFromDepth, renderModel.displayToDepth)}
-            aria-label={`Open corebox ${image.box_number}, ${fromDepth.toFixed(1)} to ${toDepth.toFixed(1)} meters`}
-            title={`Open corebox ${image.box_number}`}
+            aria-label={`Open corebox ${image.box_number}, ${fromDepth.toFixed(1)} to ${toDepth.toFixed(1)} meters${sourceLabel}`}
+            title={`Corebox ${image.box_number} · ${fromDepth.toFixed(2)}–${toDepth.toFixed(2)} m${sourceLabel}`}
           >
             {!shouldLoadImage ? (
               <span

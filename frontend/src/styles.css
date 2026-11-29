@@ -7062,7 +7062,7 @@ h2 {
 }
 
 .core-strip-img-rock-lane {
-  object-fit: fill;
+  object-fit: contain;
   object-position: center top;
 }
 

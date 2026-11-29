@@ -197,6 +197,7 @@ export type CoreImage = {
   file_path: string;
   from_depth: number | null;
   to_depth: number | null;
+  depth_source?: string | null;
   url: string;
   original_url: string;
   strip_url: string | null;

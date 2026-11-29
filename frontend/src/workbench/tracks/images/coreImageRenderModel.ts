@@ -8,6 +8,7 @@ export type PreparedCoreImage = {
   fromDepth: number;
   toDepth: number;
   centerDepth: number;
+  depthSource: string | null;
 };
 
 export type CoreImageRenderMode = "overview" | "strip-preview" | "full-strip";
@@ -162,9 +163,10 @@ export function coreImageAssetKind(image: CoreImage): CoreImageAssetKind {
   const stripImage = image.strip_metadata?.strip_image;
   if (
     method === "cv_warm_rock_alpha_lane_v1" ||
+    method === "manual_relative_four_lane_crop_v1" ||
     outputFormat === "jpeg_rgb" ||
     outputFormat === "png_rgba" ||
-    (typeof stripImage === "string" && stripImage.includes("core-rock-lanes"))
+    (typeof stripImage === "string" && (stripImage.includes("core-rock-lanes") || stripImage.includes("core-strips")))
   ) {
     return "rock-lane";
   }
@@ -185,6 +187,7 @@ function prepareCoreImage(image: CoreImage): PreparedCoreImage | null {
     fromDepth: startDepth,
     toDepth: endDepth > startDepth ? endDepth : startDepth + 0.01,
     centerDepth: (startDepth + endDepth) / 2,
+    depthSource: image.depth_source ?? null,
   };
 }
 

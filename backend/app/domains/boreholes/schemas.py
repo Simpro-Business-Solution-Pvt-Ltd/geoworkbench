@@ -140,6 +140,7 @@ class CoreImageOut(BaseModel):
     file_path: str
     from_depth: float | None
     to_depth: float | None
+    depth_source: str | None = None
     url: str
     original_url: str
     strip_url: str | None

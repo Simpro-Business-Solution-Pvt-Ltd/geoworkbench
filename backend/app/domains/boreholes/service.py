@@ -225,15 +225,17 @@ def get_workbench(db: Session, borehole_id: int, display_layout_id: int | None =
         ))
 
     core_root = Path(__file__).resolve().parents[4] / COREBOX_ROOT_NAME
-    rock_lane_manifest_path = core_root / "core-rock-lanes" / borehole.code / "manifest.json"
     rock_lane_manifest_by_box: dict[int, dict] = {}
-    if rock_lane_manifest_path.exists():
-        manifest = json.loads(rock_lane_manifest_path.read_text(encoding="utf-8"))
-        rock_lane_manifest_by_box = {
-            int(box["box_number"]): box
-            for box in manifest.get("boxes", [])
-            if box.get("box_number") is not None
-        }
+    for subdir in ("core-strips", "core-rock-lanes"):
+        candidate = core_root / subdir / borehole.code / "manifest.json"
+        if candidate.exists():
+            manifest = json.loads(candidate.read_text(encoding="utf-8"))
+            rock_lane_manifest_by_box = {
+                int(box["box_number"]): box
+                for box in manifest.get("boxes", [])
+                if box.get("box_number") is not None
+            }
+            break
 
     images = []
     for image in sorted(borehole.core_images, key=lambda item: item.box_number):
@@ -254,14 +256,18 @@ def get_workbench(db: Session, borehole_id: int, display_layout_id: int | None =
         strip_metadata = rock_lane_metadata
         from_depth = numeric_metadata_value(strip_metadata, "calibrated_from_depth")
         to_depth = numeric_metadata_value(strip_metadata, "calibrated_to_depth")
+        effective_from = from_depth if from_depth is not None else image.from_depth
+        effective_to = to_depth if to_depth is not None else image.to_depth
+        depth_source = "entered" if (effective_from is not None and effective_to is not None) else "inferred"
         original_url = f"/assets/corebox/{original_name}"
         images.append(
             CoreImageOut(
                 box_number=image.box_number,
                 name=image.name,
                 file_path=image.file_path,
-                from_depth=from_depth if from_depth is not None else image.from_depth,
-                to_depth=to_depth if to_depth is not None else image.to_depth,
+                from_depth=effective_from,
+                to_depth=effective_to,
+                depth_source=depth_source,
                 url=strip_preview_url or strip_url or original_url,
                 original_url=original_url,
                 strip_url=strip_url,
