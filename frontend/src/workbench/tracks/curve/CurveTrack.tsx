@@ -8,6 +8,7 @@ import { useWorkbenchStore } from "../../display/workbenchStore";
 import { buildCurveSampleHit, curveHitBelongsToTrack } from "./curveHitTestModel";
 import { buildCurveRenderModels, strokeDasharray } from "./curveRenderModel";
 import { useCurveWindowData } from "./useCurveWindowData";
+import { CurveHoverTooltip } from "./CurveHoverTooltip";
 
 type Props = {
   data: BoreholeWorkbench;
@@ -39,6 +40,8 @@ export function CurveTrack({ data, track, context }: Props) {
     [runtimeVisibleCurves, scale, track],
   );
   const hit = curveHitBelongsToTrack(hoveredObject, runtimeVisibleCurves) ? hoveredObject : null;
+  const previewSamples = (hit?.relatedSamples ?? (hit ? [hit] : []))
+    .filter((item) => runtimeVisibleConfiguredCurves.some((config) => config.curveKey === item.curve.key && config.tooltipEnabled !== false));
 
   return (
     <TrackFrame
@@ -80,25 +83,8 @@ export function CurveTrack({ data, track, context }: Props) {
           );
         })}
       </svg>
-      {tooltipsEnabled && track.interaction?.tooltipEnabled !== false && hit && (
-        <div
-          className="curve-tooltip multi"
-          style={{ left: `${hit.screenXPercent}%`, top: `${hit.screenYPercent}%` }}
-        >
-          <b>{hit.sample.depth.toFixed(2)} m</b>
-          {(hit.relatedSamples ?? [hit])
-            .filter((item) => configuredCurves.find((config) => config.curveKey === item.curve.key)?.tooltipEnabled !== false)
-            .filter((item) => runtimeVisibleConfiguredCurves.some((config) => config.curveKey === item.curve.key))
-            .map((item) => (
-              <span key={item.curve.key} className={item.curve.key === hit.curve.key ? "nearest" : ""}>
-                <i style={{ background: item.curve.color }} />
-                {item.curve.label}: {item.sample.value} {item.curve.unit}
-              </span>
-            ))}
-          <small>
-            nearest {hit.curve.label} · delta {hit.distance.toFixed(2)} m · {hit.curve.source_type}
-          </small>
-        </div>
+      {tooltipsEnabled && !context.depthInspectionOpen && track.interaction?.tooltipEnabled !== false && hit && previewSamples.length > 0 && (
+        <CurveHoverTooltip data={data} hit={hit} samples={previewSamples} />
       )}
     </TrackFrame>
   );

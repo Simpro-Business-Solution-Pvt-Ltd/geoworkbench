@@ -51,7 +51,10 @@ export function TrackFrame({
       : resolveTrackPointerFromClient(scale, event.clientX, event.clientY, bounds);
     const fallbackObject = emptyTrackObject(depth);
     const hitObject = hitTest?.({ depth, localX, localY }) ?? fallbackObject;
-    const object = objectForTrackPointerEvent(track, type, hitObject, fallbackObject);
+    const resolvedObject = objectForTrackPointerEvent(track, type, hitObject, fallbackObject);
+    const object = resolvedObject.kind === "curve-sample"
+      ? { ...resolvedObject, pointerX: event.clientX, pointerY: event.clientY }
+      : resolvedObject;
     onTrackEvent({
       type,
       trackId: track.id,

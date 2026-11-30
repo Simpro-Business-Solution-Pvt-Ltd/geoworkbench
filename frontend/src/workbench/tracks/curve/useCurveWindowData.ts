@@ -35,13 +35,14 @@ export function useCurveWindowData({ data, track, visibleDepthSpan }: UseCurveWi
   const queries = useQueries({
     queries: identities.map((identity) => ({
       queryKey: curveWindowQueryKey(identity),
-      queryFn: () =>
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
         getCurveSampleWindow(
           identity.boreholeId,
           identity.curveKey,
           identity.fromDepth,
           identity.toDepth,
           identity.maxSamples,
+          signal,
         ),
       enabled:
         useWindowedSamples &&

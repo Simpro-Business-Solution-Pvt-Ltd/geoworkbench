@@ -1,6 +1,6 @@
 # Borehole Workbench User Manual
 
-Updated: 2026-08-24
+Updated: 2026-11-30
 
 This page describes the current GeoWorkbench UAT workflow for central geologists, data administrators, and reviewers. It covers the functionality implemented so far and calls out practical limits that should be understood before production deployment.
 
@@ -48,7 +48,7 @@ Typical workflow:
 1. Open a borehole in **Workbench**.
 2. Scroll or zoom to the required depth.
 3. Review lithology, seams, recovery/RQD, geophysical curves, remarks, AI markers, and image tracks.
-4. Click or drag in the log area to move the red depth ruler.
+4. Click a depth to move the red ruler and inspect its cross-section; drag a depth range to zoom.
 5. Review the right-side depth metadata panel.
 6. Open **Edit correction** when a lithology interval needs correction.
 7. Run validation and generate AI review suggestions.
@@ -81,6 +81,18 @@ The log widget supports:
 - Right-click context actions for zoom and tooltip mode.
 
 The depth ruler and metadata panel now resolve the interval at the selected depth, so the depth shown by the ruler and the interval shown in the metadata panel remain consistent.
+
+### Depth Cross-Section And Curve Readings
+
+Click the depth ruler, lithology, seam or curve track to open a compact **Depth cross-section** card. It shows the borehole, clicked depth, containing lithology interval and all available curve readings, including curves outside the current plotted track. Core images, remark groups and AI markers keep their own viewers.
+
+- The curve table includes the unit, actual measured sample depth and **Δ**, the distance from the clicked depth. The card fetches the raw neighbouring samples. It does not interpolate values or substitute a rendered plot point for a measurement.
+- A click between samples shows the nearest available measurement. A large Δ needs geological review; no maximum permissible gap has been agreed. Depths outside a curve's coverage show **No sample coverage**. Missing curves, loading and failed requests have explicit states.
+- The containing interval starts at its upper depth and ends just before the next interval. At a shared boundary the lower interval is selected; the final bottom is included. Gaps remain empty. The right-side Depth Metadata panel uses the same rule.
+- The hover preview is deliberately smaller: lithology plus up to four plotted curves and their sample depths. It is labelled **Plot preview** because plotted data can be reduced or interpolated for display. Click for raw readings. **Tooltips off** hides the hover preview; an explicit depth click still opens the inspection card.
+- Close the card with **×**, **Escape**, or a click outside it. Click another depth to reopen/update it. Closing keeps the selected red ruler. Dragging a range zooms without opening the card. Long curve lists scroll inside the card.
+
+Calculated/formula curves are a proposal, not an available control in this build. See the [bounded formula-curve plan](../architecture/formula-curves-proposal.md).
 
 ### Tracks
 

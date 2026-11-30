@@ -49,6 +49,7 @@ Developer and deployment documents remain under `docs/wiki/architecture/` and `d
 - [Frontend Architecture](architecture/frontend-architecture.md)
 - [Workbench UI Management Architecture](architecture/workbench-ui-management.md)
 - [LogWidget Architecture](architecture/log-widget.md)
+- [Formula Curves Proposal](architecture/formula-curves-proposal.md)
 - [Workbench Interaction Architecture](architecture/workbench-interaction-architecture.md)
 - [System Workflows](architecture/system-workflows.md)
 - [Refinement Guide](architecture/refinement-guide.md)

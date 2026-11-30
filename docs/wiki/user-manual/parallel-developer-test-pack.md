@@ -8,6 +8,8 @@ Start with the [stakeholder empathy maps and acceptance journeys](stakeholder-ac
 
 The initial comparison baseline is application commit **5c9aac699eac1e731205b270bab7913ba61b881d** on `strategy/reliance-enterprise-poc-20261123`. Documentation may advance independently; record the application SHA actually built. Keep a fix on its own revision, rerun the failed case and adjacent journeys, then record the new SHA.
 
+The subsequent depth-inspection change has a separate [focused regression guide](depth-inspection-regression.md). Run that guide on the strategy revision containing the change; the original illustrated manual and its 31-case results remain the earlier baseline.
+
 Use the developer's existing GeoWorkbench checkout or a fresh isolated checkout of the repository. Preserve uncommitted work. In a fresh checkout, fetch the strategy branch and check out the exact comparison commit; do not reset an existing working branch.
 
 Before starting, record:

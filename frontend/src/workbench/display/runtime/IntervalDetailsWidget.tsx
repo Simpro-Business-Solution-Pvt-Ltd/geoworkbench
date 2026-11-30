@@ -11,6 +11,7 @@ import { FloatingIntervalEditor } from "./FloatingIntervalEditor";
 import { buildBoreholeMetadata, MetadataField } from "./intervalMetadata";
 import { RuntimeWidgetFrame } from "./RuntimeWidgetFrame";
 import type { DisplayRuntimeProps } from "./runtimeTypes";
+import { intervalAtDepth as findIntervalAtDepth } from "../../core/depthInspectionModel";
 
 function metadataText(attributes: Record<string, unknown> | null | undefined, key: string): string {
   const value = attributes?.[key];
@@ -33,15 +34,7 @@ export function IntervalDetailsWidget({ title, ...props }: DisplayRuntimeProps &
   const setSelectedInterval = useWorkbenchStore((state) => state.setSelectedInterval);
   const intervalAtDepth = useMemo(() => {
     if (selectedDepth === null) return null;
-    return (
-      props.data.lithology_intervals.find(
-        (item) => item.from_depth <= selectedDepth && selectedDepth < item.to_depth,
-      ) ??
-      props.data.lithology_intervals.find(
-        (item) => item.from_depth <= selectedDepth && item.to_depth >= selectedDepth,
-      ) ??
-      null
-    );
+    return findIntervalAtDepth(props.data.lithology_intervals, selectedDepth);
   }, [props.data.lithology_intervals, selectedDepth]);
   const coreImageAtDepth = useMemo(() => {
     if (selectedDepth === null) return null;

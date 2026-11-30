@@ -12,7 +12,7 @@ export function handleTrackPointerEvent(event: TrackPointerEvent, actions: Workb
   }
 
   if (event.type === "click") {
-    if (shouldPromoteDepthSelection(event)) {
+    if (shouldPromoteDepthSelection(event) || event.object.kind === "curve-sample") {
       actions.setSelectedDepth(event.depth);
     }
 

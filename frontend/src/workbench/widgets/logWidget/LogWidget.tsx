@@ -25,6 +25,7 @@ import { LogContextMenu } from "./LogContextMenu";
 import { LogWidgetFooter } from "./LogWidgetFooter";
 import { LogWidgetHeader } from "./LogWidgetHeader";
 import { useElementHeight } from "./useElementHeight";
+import { DepthInspection } from "./DepthInspection";
 
 type Props = {
   data: BoreholeWorkbench;
@@ -85,6 +86,11 @@ export function LogWidget({
   const [diagnosticsVisible, setDiagnosticsVisible] = useState(false);
   const [dropActive, setDropActive] = useState(false);
   const [dropMessage, setDropMessage] = useState<string | null>(null);
+  const [inspection, setInspection] = useState<{ depth: number; x: number; y: number } | null>(null);
+  const closeInspection = useCallback(() => {
+    setInspection(null);
+    setHoveredObject(null);
+  }, [setHoveredObject]);
   const containerHeight = useElementHeight(scrollRef, DEFAULT_CONTAINER_HEIGHT);
 
   const sourceWidget = useMemo<DisplayWidget>(
@@ -137,6 +143,8 @@ export function LogWidget({
     setDropMessage(null);
   }, [data.id, sourceWidget]);
 
+  useEffect(() => { setInspection(null); }, [data.id, widgetKey]);
+
   const resolvePointerDepth = useCallback(
     (clientY: number) => {
       const containerBounds = scrollRef.current?.getBoundingClientRect();
@@ -183,6 +191,7 @@ export function LogWidget({
       }
 
       if (event.type === "dragstart") {
+        setInspection(null);
         const nextSelection = {
           startDepth: event.depth,
           startY: event.localY,
@@ -227,7 +236,12 @@ export function LogWidget({
             return;
           }
         }
-        handleTrackPointerEvent({ ...event, type: "click" }, store);
+        const depth = Math.round(event.depth * 1000) / 1000;
+        handleTrackPointerEvent({ ...event, depth, type: "click" }, store);
+        if (["depth", "empty", "lithology-interval", "seam-interval", "curve-sample"].includes(event.object.kind)) {
+          setSelectedDepth(depth);
+          setInspection({ depth, x: event.nativeEvent.clientX, y: event.nativeEvent.clientY });
+        }
       }
     },
     [setSelectedDepth, store, zoomToDepthWindow],
@@ -241,6 +255,7 @@ export function LogWidget({
       headerHeight,
       depthDomain: controlPlane.virtualDepth,
       visibleDepthSpan: viewport.visibleDepthSpan,
+      depthInspectionOpen: inspection !== null,
       widthForTrack,
       dispatchTrackEvent,
       resolvePointerFromClient,
@@ -250,6 +265,7 @@ export function LogWidget({
       data,
       dispatchTrackEvent,
       headerHeight,
+      inspection,
       resolvePointerFromClient,
       viewport.scale,
       viewport.visibleDepthSpan,
@@ -436,6 +452,7 @@ export function LogWidget({
         onToggleTooltips={() => setTooltipsEnabled(!tooltipsEnabled)}
         onToggleDiagnostics={() => setDiagnosticsVisible((visible) => !visible)}
       />
+      {inspection && <DepthInspection data={data} depth={inspection.depth} anchor={inspection} onClose={closeInspection} />}
       {dropMessage && (
         <div className="log-widget-drop-message">
           <span>{dropMessage}</span>

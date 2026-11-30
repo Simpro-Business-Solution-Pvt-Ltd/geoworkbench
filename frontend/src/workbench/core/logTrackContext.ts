@@ -11,6 +11,7 @@ export type LogTrackContext = {
   headerHeight: number;
   depthDomain: DepthSpan;
   visibleDepthSpan: DepthSpan;
+  depthInspectionOpen?: boolean;
   widthForTrack: (track: DisplayTrack) => string;
   dispatchTrackEvent: (event: TrackPointerEvent) => void;
   resolvePointerFromClient: (

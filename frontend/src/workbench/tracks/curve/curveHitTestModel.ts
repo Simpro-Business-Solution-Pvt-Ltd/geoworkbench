@@ -35,6 +35,7 @@ export function buildCurveSampleHit(
     kind: "curve-sample",
     id: `${best.curve.key}:${best.sample.depth}`,
     depth: best.sample.depth,
+    pointerDepth: depth,
     curve: best.curve,
     sample: best.sample,
     distance: best.distance,

@@ -32,6 +32,9 @@ export type TrackObject =
       distance: number;
       screenXPercent: number;
       screenYPercent: number;
+      pointerDepth?: number;
+      pointerX?: number;
+      pointerY?: number;
       relatedSamples?: Array<{
         curve: Curve;
         sample: CurveSample;

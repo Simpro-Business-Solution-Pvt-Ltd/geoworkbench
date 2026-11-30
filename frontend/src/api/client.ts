@@ -211,6 +211,7 @@ export function getCurveSampleWindow(
   fromDepth: number,
   toDepth: number,
   maxSamples?: number | null,
+  signal?: AbortSignal,
 ): Promise<CurveSampleWindow> {
   const params = new URLSearchParams({
     from_depth: String(fromDepth),
@@ -221,6 +222,7 @@ export function getCurveSampleWindow(
   }
   return request<CurveSampleWindow>(
     `/boreholes/${boreholeId}/curves/${encodeURIComponent(curveKey)}/samples?${params.toString()}`,
+    { signal },
   );
 }
 

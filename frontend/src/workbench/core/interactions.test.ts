@@ -117,4 +117,12 @@ describe("handleTrackPointerEvent", () => {
       expect.objectContaining({ depth: 40, object }),
     );
   });
+
+  it("selects the clicked depth on curves, rather than replacing it with the nearest sample depth", () => {
+    const object = { kind: "curve-sample", id: "GR:40", depth: 40 } as TrackObject;
+    const event = { ...pointerEvent(object), depth: 40.123 };
+    handleTrackPointerEvent(event, workbenchActions);
+    expect(workbenchActions.setSelectedDepth).toHaveBeenCalledWith(40.123);
+    expect(workbenchActions.setHoveredObject).toHaveBeenCalledWith(object);
+  });
 });
