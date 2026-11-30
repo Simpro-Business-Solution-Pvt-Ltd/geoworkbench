@@ -19,6 +19,8 @@ Every milestone should update this wiki as part of delivery. The system should b
 
 ## User Manuals
 
+- [Stakeholder Empathy Maps And Acceptance Journeys](user-manual/stakeholder-acceptance-guide.md)
+- [Parallel Developer Test Pack](user-manual/parallel-developer-test-pack.md)
 - [Reliance UAT Story And Demo Script](user-manual/reliance-uat-story-and-demo-script.md)
 - [Field PWA](user-manual/field-pwa.md)
 - [Reliance UAT Test Cases](user-manual/uat-test-cases.md)
