@@ -47,7 +47,7 @@ COREBOX_ROOT_NAME = "MTSE-65(PBH 62)"
 def corebox_asset_name(relative_path: str | None) -> str | None:
     if not relative_path:
         return None
-    path = Path(relative_path)
+    path = Path(relative_path.replace('\\', '/'))
     parts = path.parts
     if parts and parts[0] == COREBOX_ROOT_NAME:
         return "/".join(parts[1:])
