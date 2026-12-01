@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.core.realtime import publish_workbench_event
 from app.db.session import get_db
+from app.domains.auth.deps import current_user
 from app.domains.exports import service
 from app.domains.exports.schemas import (
     ExportJobOut,
@@ -15,7 +16,7 @@ from app.domains.exports.schemas import (
     ExportSourceFieldOut,
 )
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(current_user)])
 
 
 def _profile_out(profile) -> ExportProfileOut:

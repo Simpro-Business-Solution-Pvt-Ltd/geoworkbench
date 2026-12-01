@@ -71,7 +71,7 @@ def test_field_submission_with_ai_suggestions_replaces_validation_issues(fk_clie
     first = _submit(client, headers, borehole_id, 1, 0, 1, "COAL")
     assert first.status_code == 200, first.text
 
-    generated = client.post(f"/api/ai/boreholes/{borehole_id}/suggestions/generate")
+    generated = client.post(f"/api/ai/boreholes/{borehole_id}/suggestions/generate", headers=headers)
     assert generated.status_code == 200, generated.text
     suggestions = generated.json()
     assert any(item.get("validation_issue_id") for item in suggestions), (

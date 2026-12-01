@@ -5,7 +5,7 @@ from app.core.cache import get_cache_store, invalidate_for_event
 from app.core.config import get_settings
 from app.core.realtime import publish_workbench_event
 from app.db.session import get_db
-from app.domains.auth.router import current_user
+from app.domains.auth.deps import current_user
 from app.domains.boreholes import service
 from app.domains.boreholes.schemas import (
     BoreholeCreate,
@@ -23,7 +23,7 @@ from app.domains.boreholes.schemas import (
     RevisionRestoreRequest,
 )
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(current_user)])
 settings = get_settings()
 
 

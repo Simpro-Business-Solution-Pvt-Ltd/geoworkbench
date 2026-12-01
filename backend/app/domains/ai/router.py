@@ -6,6 +6,7 @@ from app.core.config import get_settings
 from app.core.realtime import publish_workbench_event
 from app.db.session import get_db
 from app.domains.ai import service
+from app.domains.auth.deps import current_user
 from app.domains.ai.schemas import (
     AiSuggestionOut,
     AiSuggestionStatusPatch,
@@ -14,7 +15,7 @@ from app.domains.ai.schemas import (
     CorrelationSummaryRequest,
 )
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(current_user)])
 settings = get_settings()
 
 

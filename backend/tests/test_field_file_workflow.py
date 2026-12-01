@@ -117,7 +117,7 @@ def test_field_create_capture_upload_merge_and_export(field_client):
     # Other attachments are retained as source bytes, not automatically interpreted.
     _upload(client, field_headers, borehole_id, "site-photo.jpg", "images", b"photo-fixture", "image/jpeg")
     _upload(client, field_headers, borehole_id, "composite.pdf", "geophysical_pdf", b"%PDF-fixture", "application/pdf")
-    files = client.get(f"/api/imports/source-files?borehole_id={borehole_id}").json()
+    files = client.get(f"/api/imports/source-files?borehole_id={borehole_id}", headers=field_headers).json()
     assert len(files) == 4
     for item in files:
         assert (repo / item["storage_path"]).is_file()
@@ -193,7 +193,7 @@ def test_photo_upload_idempotency(field_client):
     assert second.json()["id"] == first_id
 
     # Only one source file record and one stored file on disk.
-    files = client.get(f"/api/imports/source-files?borehole_id={borehole_id}").json()
+    files = client.get(f"/api/imports/source-files?borehole_id={borehole_id}", headers=field_headers).json()
     assert len(files) == 1
     assert files[0]["id"] == first_id
     assert len(list((runtime / "uploads" / f"borehole-{borehole_id}").iterdir())) == 1
@@ -222,5 +222,5 @@ def test_photo_upload_without_client_id_creates_distinct_records(field_client):
     assert second.status_code == 200, second.text
     assert first.json()["id"] != second.json()["id"]
 
-    files = client.get(f"/api/imports/source-files?borehole_id={borehole_id}").json()
+    files = client.get(f"/api/imports/source-files?borehole_id={borehole_id}", headers=field_headers).json()
     assert len(files) == 2

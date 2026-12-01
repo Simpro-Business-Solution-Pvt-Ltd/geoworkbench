@@ -4,10 +4,11 @@ from sqlalchemy.orm import Session
 from app.core.realtime import publish_workbench_event
 from app.db.session import get_db
 from app.domains.auth import service as auth_service
+from app.domains.auth.deps import current_user
 from app.domains.correlation import service
 from app.domains.correlation.schemas import CorrelationObservationCreate, CorrelationObservationOut
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(current_user)])
 
 
 @router.get("/observations", response_model=list[CorrelationObservationOut])

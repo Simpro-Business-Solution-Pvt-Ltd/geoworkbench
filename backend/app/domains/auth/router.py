@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db.session import get_db
 from app.domains.auth import service
+from app.domains.auth.deps import admin_user, bearer_token, current_user  # noqa: F401
 from app.domains.auth.schemas import (
     LoginRequest,
     MobileEntraTokenRequest,
@@ -31,31 +32,6 @@ from app.domains.auth.schemas import (
 )
 
 router = APIRouter()
-
-
-def bearer_token(authorization: str | None) -> str:
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(status_code=401, detail="Missing bearer token")
-    return authorization.split(" ", 1)[1].strip()
-
-
-def current_user(
-    authorization: str | None = Header(default=None),
-    db: Session = Depends(get_db),
-):
-    try:
-        user, _ = service.get_session(db, bearer_token(authorization))
-    except ValueError as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
-    return user
-
-
-def admin_user(user=Depends(current_user)):
-    try:
-        service.require_admin(user)
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    return user
 
 
 @router.post("/login", response_model=TokenOut)

@@ -284,7 +284,10 @@ def test_custom_export_profile_drives_csv_column_order(tmp_path: Path) -> None:
 
 @pytest.fixture()
 def export_api_client(tmp_path: Path):
+    from types import SimpleNamespace
+
     from app.db.session import get_db
+    from app.domains.auth.deps import current_user
     from app.domains.exports.router import router
 
     engine = create_engine(f"sqlite:///{tmp_path / 'exports.db'}", connect_args={"check_same_thread": False})
@@ -298,6 +301,7 @@ def export_api_client(tmp_path: Path):
     app = FastAPI()
     app.include_router(router, prefix="/api/exports")
     app.dependency_overrides[get_db] = database
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=1, username="geologist", role="system_admin")
     with TestClient(app, raise_server_exceptions=False) as client:
         yield client
     engine.dispose()

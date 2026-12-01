@@ -5,11 +5,12 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.realtime import publish_workbench_event
 from app.db.models import Borehole, Curve
 from app.db.session import get_db
+from app.domains.auth.deps import current_user
 from app.domains.boreholes.schemas import ValidationIssueOut
 from app.domains.quality.service import get_quality_settings_payload
 from app.services.validation.borehole_validation import replace_validation_issues, validate_borehole
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(current_user)])
 
 
 @router.post("/boreholes/{borehole_id}/run", response_model=list[ValidationIssueOut])

@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.core.realtime import publish_workbench_event
 from app.db.session import get_db
-from app.domains.auth.router import admin_user
+from app.domains.auth.deps import admin_user, current_user
 from app.domains.imports import service
 from app.domains.imports.schemas import (
     ImportProfileArchive,
@@ -19,7 +19,7 @@ from app.domains.imports.schemas import (
     SourceFileStatusPatch,
 )
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(current_user)])
 
 
 def _profile_out(profile) -> ImportProfileOut:
