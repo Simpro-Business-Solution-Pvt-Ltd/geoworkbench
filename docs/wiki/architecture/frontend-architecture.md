@@ -61,6 +61,14 @@ The frontend uses TanStack Query.
 
 After successful mutations, `App.tsx` invalidates the relevant query keys so the workbench reloads fresh server state.
 
+All requests go through `api/client.ts:request()`, which adds `Authorization: Bearer <token>`. Every data route now requires sign-in, so anything that bypasses `request()` must send the token itself. For example, export downloads use `downloadExportJob()` (fetch → blob) through `workbench/exports/ExportDownloadButton.tsx`, not a plain `<a href>`. Login and `/auth/me` return the user's Access Matrix `permissions`; see [Access Control](access-control.md).
+
+`ApiError` (in `api/client.ts`) converts FastAPI error bodies (`{"detail": ...}`, including validation lists) into readable text, so screens can show `error.message` directly; the raw body is in `error.body`.
+
+The Import Center's source queue uses its own query (`["source-files", boreholeId]` → `listSourceFiles`), refreshed in `onSettled` of every import mutation; it does not wait for the full workbench payload. Correlation loads `getWorkbenchOverview(id)` (`?sample_limit=400`) under the query key `[...queryKeys.workbench(id), "overview"]`.
+
+Curve windows (`tracks/curve/useCurveWindowData.ts`) are requested with `max_samples=4000` unless a track sets the `maxWindowSamples` renderer setting. The server keeps each bucket's min and max, so peaks survive; zooming in returns full resolution. The depth card requests raw samples (`maxSamples: null`).
+
 ## Workbench Visualization Folder
 
 ```text
@@ -187,8 +195,18 @@ It holds:
 - selected remark group
 - context menu state
 - current visible depth window
+- whether a depth cross-section card is open (`depthInspectionOpen`, used to hide hover tooltips)
 
 Server data still lives in TanStack Query. The store is only for UI interaction state.
+
+**Always subscribe with a selector**, for example `useWorkbenchStore((state) => state.selectedDepth)`. Calling `useWorkbenchStore()` without a selector re-renders the component on every hover and click. In `App.tsx` and `LogWidget.tsx` that made a click take 1.5–3 s. See [PoC Hardening Changes](poc-hardening-2026-12.md).
+
+Two more small stores are shared app-wide:
+
+| Store | Purpose |
+| --- | --- |
+| `preferences/preferencesStore.ts` (`useUserPreferences`) | The user's unit preferences. Depth (m/ft), density (g/cc or kg/m3) and hole-size (mm/cm/in) units are applied by the helpers in `preferences/userPreferences.ts` (`formatDepthFixed`, `formatDepthRange`, `toDisplayDepth`, `convertCurveReading`). Stored data is always metres and canonical curve units. |
+| `auth/permissionsStore.ts` (`useCan`) | The signed-in user's permissions, used to hide menus and buttons. The server enforces the same permissions. |
 
 ## Display Editor
 

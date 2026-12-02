@@ -51,6 +51,8 @@ Flutter app -> POST /api/mobile/uploads
 
 This simulates a site geologist creating or updating borehole data while the central system remains the source of review and correction.
 
+All `/api/mobile/*` routes need a signed-in user with `mobile.capture`. The Field PWA keeps an interval or photo on the device (outbox) when there is no connection **or the server fails** (5xx, 408, 429). It retries every 30 seconds while online and again when the connection returns; the server de-duplicates replays by `client_submission_id`.
+
 ### Geophysical PDF Import
 
 ```text
@@ -150,8 +152,9 @@ POST /api/ai/suggestions/{id}/accept
 Select interval in LogWidget
   -> right panel shows editable form
   -> Save correction
-  -> PATCH /api/boreholes/intervals/{interval_id}
+  -> PATCH /api/boreholes/intervals/{interval_id}   (needs workspace.edit)
   -> CorrectionAudit row
+  -> if the borehole was approved for export: approval withdrawn (status central_corrected), audited
   -> validation rerun
   -> workbench reload
 ```
@@ -173,13 +176,17 @@ GET /api/exports/boreholes/{id}/readiness
 
 Export is permission-driven in the current UAT build. Readiness checks show validation status, warnings, open AI suggestions, source availability, and curve availability. Validation errors are blocking quality issues; warnings and open suggestions are advisory review items.
 
+Readiness also includes **Approved for export** (`export_approval`). A borehole is approved with `POST /api/boreholes/{id}/approve-export` (the **Approve for export** button on the Export screen and in the Workbench export panel), which is refused while validation errors remain. Exporting and approving need the `export.manage` permission.
+
 ## 8. Export Generation
 
 ```text
 POST /api/exports/boreholes/{id}/jobs
 ```
 
-A permitted user can generate an export after reviewing readiness. The export job records the selected format/template and generated file. A future production workflow can add second-user approval, notifications, and project-specific export locks if required.
+A permitted user can generate an export after reviewing readiness. The export job records the selected format/template and generated file.
+
+The `approved_final` stage is only generated for a borehole whose `workflow_status` is `approved_for_export`; otherwise the request is refused with 400 and the frontend disables the option. Draft stages (raw source, field submitted, central corrected) are always available. Downloads (`GET /api/exports/jobs/{id}/download`) need a signed-in user with `export.manage`, so the frontend fetches them with the token. A future production workflow can add second-user approval, notifications, and project-specific export locks if required.
 
 Current export types:
 

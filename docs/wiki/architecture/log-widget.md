@@ -142,6 +142,7 @@ LogTrackContext
   headerHeight         number
   depthDomain          full virtual depth span
   visibleDepthSpan     current visible depth span
+  depthUnit            "m" | "ft", the user's display depth unit (positions stay in metres)
   widthForTrack(track) configured proportional track width
   dispatchTrackEvent   normalized event dispatcher
 ```
@@ -548,6 +549,14 @@ Curve tracks support two sample sources:
 | `visible-window` | Fetch samples for the visible depth window plus boundary samples. |
 
 For larger boreholes, visible-window loading is the preferred runtime mode. The renderer must include samples just outside the visible window so curves do not look falsely broken at the top or bottom of the viewport.
+
+Visible-window requests send `max_samples` (default `DEFAULT_MAX_WINDOW_SAMPLES = 4000`; set the `maxWindowSamples` renderer setting on a track to change it). The backend thins long windows by keeping the minimum and maximum value of each depth bucket, so spikes and thin beds stay visible; a zoomed-in window returns every sample. Before this, a full-depth window of an 800 m log returned about 80,000 samples (about 2.5 MB) per curve.
+
+Performance rules for track components:
+
+- Tracks render through a memoised `RegisteredTrack` (`tracks/trackRegistry.tsx`). Keep `LogTrackContext` stable: anything that changes on every click (selected depth, open cards) belongs in the workbench store, not in the context.
+- Select single fields from `useWorkbenchStore`. `CurveTrack` selects only a hover hit that belongs to its own curves, so moving the mouse re-renders one track, not all of them.
+- Values shown to the user go through the unit helpers in `preferences/userPreferences.ts`. Depth labels and ticks follow the user's depth unit, which is in `LogTrackContext.depthUnit`.
 
 ## LogWidget Settings Page
 

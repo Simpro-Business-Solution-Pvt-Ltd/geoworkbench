@@ -40,7 +40,7 @@ Suggested routes:
 - `/` -> frontend `dist/`.
 - `/api/*` -> `http://127.0.0.1:8081/api/*`.
 - `/health` -> `http://127.0.0.1:8081/health` or separate monitoring route.
-- `/assets/*` -> static file directory or API/static backend.
+- `/assets/*` -> static file directory or API/static backend. Both `/assets/corebox/*` and `/assets/field-photos/*` (photos uploaded from the field PWA or Import Center, stored in `runtime-data/core-photos`) are served by the API.
 
 ## FastAPI Windows Service
 

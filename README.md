@@ -85,6 +85,13 @@ The restore script refuses to load into a database that already contains
 project data. After it completes, open `http://127.0.0.1:5173`; the API health
 endpoint is `http://127.0.0.1:8081/health`.
 
+## Developer Notes (December 2026)
+
+- **Sign-in and permissions.** Every `/api` data route needs a signed-in user, and each write route checks an Access Matrix permission. Scripts must sign in (`POST /api/auth/login`) and send `Authorization: Bearer <token>`. See `docs/wiki/architecture/access-control.md`.
+- **Hardening changes.** Workbench performance, unit handling (feet depths, canonical curve units, migration `0018`), export approval, access control and the Field PWA retry are described in `docs/wiki/architecture/poc-hardening-2026-12.md`. The same page covers the later fixes (upload checks, field photos as coreboxes, faster LAS merge and export, LAS header, SPR mapping, migration `0019`, PWA form fixes), the retest results and the known open issues still to fix.
+- **User manual.** The illustrated user manual is `docs/wiki/user-manual/illustrated-user-manual.md` (wiki page "User Manual (illustrated)"). Its screenshots and the PDF version (`GeoWorkbench-User-Manual.pdf`) are in `frontend/public/wiki/user-manual/`.
+- **Docker on Windows.** Rebuild the backend image after backend changes (`docker compose up -d --build backend`), and restart the frontend container if Vite does not pick up file changes.
+
 Next priorities:
 
 - Review real sample geological data

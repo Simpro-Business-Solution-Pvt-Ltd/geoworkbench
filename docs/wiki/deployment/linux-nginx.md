@@ -46,6 +46,14 @@ server {
     location /health {
         proxy_pass http://127.0.0.1:8081/health;
     }
+
+    # Corebox photos: the PBH-62 asset folder and photos uploaded since December 2026.
+    location /assets/corebox/ {
+        proxy_pass http://127.0.0.1:8081/assets/corebox/;
+    }
+    location /assets/field-photos/ {
+        proxy_pass http://127.0.0.1:8081/assets/field-photos/;
+    }
 }
 ```
 
