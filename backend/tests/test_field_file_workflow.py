@@ -115,7 +115,7 @@ def test_field_create_capture_upload_merge_and_export(field_client):
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     las_id = _upload(client, field_headers, borehole_id, "curves.las", "las", LAS, "text/plain")
     # Other attachments are retained as source bytes, not automatically interpreted.
-    _upload(client, field_headers, borehole_id, "site-photo.jpg", "images", b"photo-fixture", "image/jpeg")
+    _upload(client, field_headers, borehole_id, "site-photo.jpg", "images", b"\xff\xd8\xff\xe0photo-fixture", "image/jpeg")
     _upload(client, field_headers, borehole_id, "composite.pdf", "geophysical_pdf", b"%PDF-fixture", "application/pdf")
     files = client.get(f"/api/imports/source-files?borehole_id={borehole_id}").json()
     assert len(files) == 4
@@ -172,7 +172,7 @@ def test_photo_upload_idempotency(field_client):
     field_headers = _login(client, "field", "field123")
     borehole_id = _borehole(client, field_headers)
 
-    photo_bytes = b"corebox-photo-bytes"
+    photo_bytes = b"\xff\xd8\xff\xe0corebox-photo-bytes"
     client_photo_id = "1731234567-abcd1234"
 
     first = client.post(
@@ -205,7 +205,7 @@ def test_photo_upload_without_client_id_creates_distinct_records(field_client):
     field_headers = _login(client, "field", "field123")
     borehole_id = _borehole(client, field_headers)
 
-    photo_bytes = b"corebox-photo-bytes"
+    photo_bytes = b"\xff\xd8\xff\xe0corebox-photo-bytes"
 
     first = client.post(
         "/api/mobile/uploads", headers=field_headers,

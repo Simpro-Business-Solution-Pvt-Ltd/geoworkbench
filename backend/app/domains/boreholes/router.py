@@ -1,11 +1,11 @@
-from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.core.cache import get_cache_store, invalidate_for_event
 from app.core.config import get_settings
 from app.core.realtime import publish_workbench_event
 from app.db.session import get_db
-from app.domains.auth.router import current_user
+from app.domains.auth.router import current_user, require_permission
 from app.domains.boreholes import service
 from app.domains.boreholes.schemas import (
     BoreholeCreate,
@@ -53,7 +53,7 @@ def list_boreholes(
     return result
 
 
-@router.post("", response_model=BoreholeListItem)
+@router.post("", dependencies=[Depends(require_permission("workspace.edit", "import.manage"))], response_model=BoreholeListItem)
 def create_borehole(
     payload: BoreholeCreate,
     db: Session = Depends(get_db),
@@ -79,9 +79,12 @@ def get_workbench(
     borehole_id: int,
     response: Response,
     display_layout_id: int | None = None,
+    sample_limit: int | None = Query(default=None, ge=50, le=6000),
     authorization: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ) -> BoreholeWorkbenchOut:
+    # sample_limit lets overview screens (Correlation) ask for a light payload; the workbench
+    # itself keeps the default of up to 6000 display samples per curve.
     cache = get_cache_store()
     version = cache.get_version(f"borehole:{borehole_id}:data")
     key = cache.key(
@@ -89,6 +92,7 @@ def get_workbench(
         cache.access_scope(authorization),
         borehole_id,
         display_layout_id or "default",
+        sample_limit or "full",
         version,
     )
     lookup = cache.get_json_text(key)
@@ -99,7 +103,7 @@ def get_workbench(
             headers={"X-GeoWorkbench-Cache": "HIT"},
         )
     try:
-        result = service.get_workbench(db, borehole_id, display_layout_id)
+        result = service.get_workbench(db, borehole_id, display_layout_id, sample_limit=sample_limit)
         cache.set_json(key, result.model_dump(mode="json"), settings.cache_workbench_ttl_seconds)
         response.headers["X-GeoWorkbench-Cache"] = lookup.status
         return result
@@ -154,7 +158,7 @@ def get_curve_sample_window(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.patch("/intervals/{interval_id}", response_model=LithologyIntervalOut)
+@router.patch("/intervals/{interval_id}", dependencies=[Depends(require_permission("workspace.edit"))], response_model=LithologyIntervalOut)
 def patch_interval(
     interval_id: str,
     patch: LithologyIntervalPatch,
@@ -176,7 +180,7 @@ def patch_interval(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.patch("/display-layouts/{layout_id}", response_model=DisplayLayoutOut)
+@router.patch("/display-layouts/{layout_id}", dependencies=[Depends(require_permission("workspace.edit"))], response_model=DisplayLayoutOut)
 def patch_display_layout(
     layout_id: int, patch: DisplayLayoutPatch, db: Session = Depends(get_db)
 ) -> DisplayLayoutOut:
@@ -194,7 +198,7 @@ def patch_display_layout(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.post("/display-layouts/{layout_id}/clone", response_model=DisplayLayoutOut)
+@router.post("/display-layouts/{layout_id}/clone", dependencies=[Depends(require_permission("workspace.edit"))], response_model=DisplayLayoutOut)
 def clone_display_layout(
     layout_id: int,
     payload: DisplayLayoutCloneRequest | None = None,
@@ -214,7 +218,7 @@ def clone_display_layout(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.delete("/display-layouts/{layout_id}", response_model=DisplayLayoutOut)
+@router.delete("/display-layouts/{layout_id}", dependencies=[Depends(require_permission("workspace.edit"))], response_model=DisplayLayoutOut)
 def delete_display_layout(layout_id: int, db: Session = Depends(get_db)) -> DisplayLayoutOut:
     try:
         layout = service.delete_display_layout(db, layout_id)
@@ -231,7 +235,7 @@ def delete_display_layout(layout_id: int, db: Session = Depends(get_db)) -> Disp
         raise HTTPException(status_code=status_code, detail=str(exc)) from exc
 
 
-@router.post("/{borehole_id}/display-layout/reset", response_model=DisplayLayoutOut)
+@router.post("/{borehole_id}/display-layout/reset", dependencies=[Depends(require_permission("workspace.edit"))], response_model=DisplayLayoutOut)
 def reset_display_layout(
     borehole_id: int, db: Session = Depends(get_db)
 ) -> DisplayLayoutOut:
@@ -249,7 +253,7 @@ def reset_display_layout(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.post("/{borehole_id}/approve-export", response_model=BoreholeStatusOut)
+@router.post("/{borehole_id}/approve-export", dependencies=[Depends(require_permission("export.manage"))], response_model=BoreholeStatusOut)
 def approve_borehole_for_export(
     borehole_id: int, db: Session = Depends(get_db)
 ) -> BoreholeStatusOut:
@@ -288,7 +292,7 @@ def compare_revisions_endpoint(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.post("/{borehole_id}/revisions/{revision_number}/restore", response_model=RevisionOut)
+@router.post("/{borehole_id}/revisions/{revision_number}/restore", dependencies=[Depends(require_permission("workspace.edit"))], response_model=RevisionOut)
 def restore_revision_endpoint(
     borehole_id: int,
     revision_number: int,

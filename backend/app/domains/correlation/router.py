@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.domains.auth.router import require_permission
 from app.core.realtime import publish_workbench_event
 from app.db.session import get_db
 from app.domains.auth import service as auth_service
@@ -22,7 +23,7 @@ def list_correlation_observations(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.post("/observations", response_model=CorrelationObservationOut)
+@router.post("/observations", dependencies=[Depends(require_permission("workspace.edit"))], response_model=CorrelationObservationOut)
 def create_correlation_observation(
     payload: CorrelationObservationCreate,
     authorization: str | None = Header(default=None),

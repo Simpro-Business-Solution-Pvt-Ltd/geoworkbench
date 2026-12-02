@@ -192,7 +192,9 @@ class CorrectionAudit(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     borehole_id: Mapped[int] = mapped_column(ForeignKey("boreholes.id"), index=True)
-    interval_id: Mapped[str] = mapped_column(ForeignKey("lithology_intervals.id"), index=True)
+    # Plain id, not a foreign key: the audit trail must survive re-imports that replace intervals,
+    # and borehole-level entries (e.g. export approval) may have no interval.
+    interval_id: Mapped[str] = mapped_column(String(80), index=True)
     entity_type: Mapped[str] = mapped_column(String(80), default="lithology_interval")
     changed_by: Mapped[str] = mapped_column(String(160), default="demo-user")
     changed_at: Mapped[datetime] = mapped_column(

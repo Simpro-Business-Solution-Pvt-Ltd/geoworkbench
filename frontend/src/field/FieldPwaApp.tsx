@@ -4,6 +4,9 @@ import { checkFieldInterval, type FieldIntervalCheck, type FieldName } from "./f
 import {
   deviceCaptureMetadata,
   isConnectionError,
+  isRetryableError,
+  isOwnOutboxItem,
+  OUTBOX_RETRY_MS,
   isQuotaExceededError,
   newClientSubmissionId,
   newOutboxItem,
@@ -88,6 +91,9 @@ export function FieldPwaApp() {
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [online, setOnline] = useState(() => navigator.onLine);
   const flushing = useRef(false);
+  const currentUsername = useRef<string | null>(null);
+  // Kept in sync during render so a flush right after sign-in already knows whose items to send.
+  currentUsername.current = session?.user.username ?? null;
   const flushingPhotos = useRef(false);
 
   const [projectCode, setProjectCode] = useState("RELIANCE-COAL");
@@ -95,12 +101,29 @@ export function FieldPwaApp() {
   const [siteCode, setSiteCode] = useState("MGCA");
   const [boreholeCode, setBoreholeCode] = useState("");
   const [totalDepth, setTotalDepth] = useState("");
+  const [photoFromDepth, setPhotoFromDepth] = useState("");
+  const [photoToDepth, setPhotoToDepth] = useState("");
+  // Guards against a double tap on Sync sending two requests before the button re-renders as busy.
+  const syncInFlight = useRef(false);
   const [currentDepth, setCurrentDepth] = useState("");
   const [coordinateSystem, setCoordinateSystem] = useState("UTM / Coalgrid");
   const [utmEasting, setUtmEasting] = useState("");
   const [utmNorthing, setUtmNorthing] = useState("");
   const [reducedLevel, setReducedLevel] = useState("");
   const [waterLevel, setWaterLevel] = useState("");
+  // Numeric borehole fields that hold text; "abc" used to be sent silently as 0.
+  const boreholeFormErrors = (
+    [
+      ["Total depth", totalDepth],
+      ["Current depth", currentDepth],
+      ["UTM easting", utmEasting],
+      ["UTM northing", utmNorthing],
+      ["RL", reducedLevel],
+      ["Water level", waterLevel],
+    ] as const
+  )
+    .filter(([, value]) => value.trim() !== "" && toNumber(value) === null)
+    .map(([label]) => label);
 
   const [fromDepth, setFromDepth] = useState("");
   const [toDepth, setToDepth] = useState("");
@@ -246,6 +269,8 @@ export function FieldPwaApp() {
   });
 
   const logoutMutation = useMutation({
+    // "always": signing out must work offline too; the local session is cleared either way.
+    networkMode: "always",
     mutationFn: logout,
     onSettled: () => {
       setAuthToken(null);
@@ -329,9 +354,16 @@ export function FieldPwaApp() {
     [queryClient],
   );
 
-  const queueInterval = (payload: MobileFieldSubmissionCreate) => {
-    setOutbox((current) => [...current, newOutboxItem(payload, selectedBorehole?.code ?? null)]);
-    setStatus("No connection. Interval saved on this device; it will send automatically when the connection returns.");
+  const queueInterval = (payload: MobileFieldSubmissionCreate, reason: "offline" | "server" = "offline") => {
+    setOutbox((current) => [
+      ...current,
+      { ...newOutboxItem(payload, selectedBorehole?.code ?? null), owner: session?.user.username ?? null },
+    ]);
+    setStatus(
+      reason === "server"
+        ? "Server not reachable. Interval saved on this device; it will be sent automatically when the server is back."
+        : "No connection. Interval saved on this device; it will send automatically when the connection returns.",
+    );
   };
 
   // Send waiting intervals oldest first. Each leaves the outbox only once the server confirms it.
@@ -339,7 +371,9 @@ export function FieldPwaApp() {
   // upload can never duplicate the interval.
   const flushOutbox = useCallback(async () => {
     if (flushing.current || !navigator.onLine) return;
-    const waiting = readOutbox(window.localStorage).filter((item) => item.state === "waiting");
+    const waiting = readOutbox(window.localStorage).filter(
+      (item) => item.state === "waiting" && isOwnOutboxItem(item, currentUsername.current),
+    );
     if (!waiting.length) return;
     flushing.current = true;
     let sent = 0;
@@ -363,7 +397,8 @@ export function FieldPwaApp() {
             setStatus("Sign-in expired. Your saved items stay on this device; sign in again to finish sending.");
             return;
           }
-          if (isConnectionError(error, navigator.onLine)) break;
+          // Offline or server unavailable: keep this and later items waiting and retry later.
+          if (isRetryableError(error, navigator.onLine)) break;
           const reason = error instanceof Error ? error.message : "Rejected by the server";
           setOutbox((current) =>
             current.map((entry) => (entry.id === item.id ? { ...entry, state: "rejected", lastError: reason } : entry)),
@@ -386,6 +421,14 @@ export function FieldPwaApp() {
     if (session && online) void flushOutbox();
   }, [session, online, flushOutbox]);
 
+  // The connection can be up while the server is down, so waiting items are also retried on a timer.
+  const waitingIntervals = outbox.filter((item) => item.state === "waiting").length;
+  useEffect(() => {
+    if (!session || !online || !waitingIntervals) return;
+    const timer = window.setInterval(() => void flushOutbox(), OUTBOX_RETRY_MS);
+    return () => window.clearInterval(timer);
+  }, [session, online, waitingIntervals, flushOutbox]);
+
 
 
   const submitIntervalMutation = useMutation({
@@ -397,7 +440,7 @@ export function FieldPwaApp() {
     onSuccess: (result) => {
       let message = result.message;
       if (result.validation_issue_count > 0) {
-        message = `${message} Server flagged ${result.validation_issue_count} validation issue${result.validation_issue_count === 1 ? "" : "s"} (for example overlapping intervals) — review on the workbench.`;
+        message = `${message} Server flagged ${result.validation_issue_count} validation issue${result.validation_issue_count === 1 ? "" : "s"} (gaps, overlaps or missing data) — open the borehole on the workbench to review.`;
       }
       if (result.device_captured_at && result.server_received_at) {
         message = `${message} Captured ${formatTimestamp(result.device_captured_at)}${result.device_timezone ? ` ${result.device_timezone}` : ""}, received ${formatTimestamp(result.server_received_at)}.`;
@@ -414,20 +457,70 @@ export function FieldPwaApp() {
     },
     onError: (error, payload) => {
       if (isConnectionError(error, navigator.onLine)) {
-        queueInterval(payload);
+        queueInterval(payload, "offline");
         return;
       }
-      setStatus(error instanceof Error ? error.message : "Interval sync failed");
+      if (isRetryableError(error, navigator.onLine)) {
+        // Phone is online but the server failed: keep the interval on the device instead of losing it.
+        queueInterval(payload, "server");
+        return;
+      }
+      const message = error instanceof Error && error.message.trim() ? error.message : "Interval sync failed";
+      setStatus(`Interval not saved: ${message}`);
     },
   });
 
-  const syncInterval = () => {
-    const payload = buildIntervalPayload();
-    if (!navigator.onLine) {
-      queueInterval(payload);
+  // Signing out with unsent items used to give no warning. They stay on the device and are sent the
+  // next time the same account signs in (see OutboxItem.owner).
+  const signOut = () => {
+    const waitingItems =
+      outbox.filter((item) => item.state === "waiting").length + photos.filter((item) => item.state === "waiting").length;
+    if (
+      waitingItems > 0 &&
+      !window.confirm(
+        `${waitingItems} item${waitingItems === 1 ? " is" : "s are"} still waiting to send. They stay on this device and are sent the next time this account signs in. Sign out anyway?`,
+      )
+    ) {
       return;
     }
-    submitIntervalMutation.mutate(payload);
+    logoutMutation.mutate();
+  };
+
+  // After an interval is sent or saved on the device, start the next one where this one ended and
+  // clear the measurements, so old recovery/RQD values are not sent again by mistake.
+  const resetIntervalForm = (endDepth: string) => {
+    setFromDepth(endDepth);
+    setToDepth("");
+    setSeamName("");
+    setRecovery("");
+    setRecoveryPercent("");
+    setRqd("");
+    setLoggedColor("");
+    setStructuralFeatures("");
+    setRemarks("");
+    setRuntimeParameters((items) => items.map((item) => ({ ...item, value: "" })));
+  };
+
+  const syncInterval = () => {
+    if (syncInFlight.current) return;
+    const payload = buildIntervalPayload();
+    const endDepth = toDepth;
+    if (!navigator.onLine) {
+      queueInterval(payload);
+      resetIntervalForm(endDepth);
+      return;
+    }
+    syncInFlight.current = true;
+    submitIntervalMutation.mutate(payload, {
+      onSuccess: () => resetIntervalForm(endDepth),
+      onError: (error) => {
+        // Kept on the device for retry: the form can move on. Rejected (4xx): keep the values to fix them.
+        if (isRetryableError(error, navigator.onLine)) resetIntervalForm(endDepth);
+      },
+      onSettled: () => {
+        syncInFlight.current = false;
+      },
+    });
   };
 
   // The borehole's files as stored on the server, so the list survives reloads and other devices.
@@ -465,7 +558,13 @@ export function FieldPwaApp() {
   // Photos go through the device queue first, so a capture made offline (or while the
   // upload is interrupted) is kept on the device and retried, not lost.
   const queuePhotoForBorehole = (file: File) => {
-    void queuePhoto({ boreholeId: selectedBoreholeId, boreholeCode: selectedBorehole?.code ?? null, file })
+    void queuePhoto({
+      boreholeId: selectedBoreholeId,
+      boreholeCode: selectedBorehole?.code ?? null,
+      file,
+      fromDepth: toNumber(photoFromDepth),
+      toDepth: toNumber(photoToDepth),
+    })
       .then((item) => {
         setPhotos((current) => [...current, item].sort((a, b) => a.queuedAt.localeCompare(b.queuedAt)));
         setStatus(
@@ -494,6 +593,8 @@ export function FieldPwaApp() {
             file_type: item.fileType,
             file: new File([item.file], item.name, { type: item.file.type }),
             client_photo_id: item.id,
+            from_depth: item.fromDepth ?? null,
+            to_depth: item.toDepth ?? null,
           });
           sent += 1;
           await removePhotoItem(item.id);
@@ -508,7 +609,7 @@ export function FieldPwaApp() {
             setStatus("Sign-in expired. Saved photos stay on this device; sign in again to finish uploading.");
             return;
           }
-          if (isConnectionError(error, navigator.onLine)) break;
+          if (isRetryableError(error, navigator.onLine)) break;
           const reason = error instanceof Error ? error.message : "Upload rejected by the server";
           await setPhotoItemState(item.id, "rejected", reason);
           setPhotos((current) =>
@@ -526,6 +627,14 @@ export function FieldPwaApp() {
   useEffect(() => {
     if (session && online && photoQueueReady) void flushPhotoQueue();
   }, [session, online, photoQueueReady, flushPhotoQueue]);
+
+  // Retry waiting photos on a timer too, for when the phone is online but the server is down.
+  const waitingPhotos = photos.filter((item) => item.state === "waiting").length;
+  useEffect(() => {
+    if (!session || !online || !photoQueueReady || !waitingPhotos) return;
+    const timer = window.setInterval(() => void flushPhotoQueue(), OUTBOX_RETRY_MS);
+    return () => window.clearInterval(timer);
+  }, [session, online, photoQueueReady, waitingPhotos, flushPhotoQueue]);
 
   const discardPhoto = (id: string) => {
     void (async () => {
@@ -626,16 +735,22 @@ export function FieldPwaApp() {
           <span>Field</span>
         </div>
         <div className="field-topbar-actions">
-          <button className="field-icon-button" type="button" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+          <button
+            className="field-icon-button"
+            type="button"
+            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            title={theme === "dark" ? "Light theme" : "Dark theme"}
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          >
             {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
           </button>
-          <button className="field-icon-button" type="button" onClick={() => {
+          <button className="field-icon-button" type="button" aria-label="Refresh and send waiting items" title="Refresh and send waiting items" onClick={() => {
             void queryClient.invalidateQueries();
             void flushOutbox();
           }}>
             <RefreshCw size={17} />
           </button>
-          <button className="field-icon-button" type="button" onClick={() => logoutMutation.mutate()}>
+          <button className="field-icon-button" type="button" aria-label="Sign out" title="Sign out" onClick={signOut}>
             <LogOut size={17} />
           </button>
         </div>
@@ -744,12 +859,18 @@ export function FieldPwaApp() {
           <button
             className="field-primary"
             type="button"
-            disabled={!boreholeCode.trim() || createBoreholeMutation.isPending}
+            disabled={!boreholeCode.trim() || boreholeFormErrors.length > 0 || createBoreholeMutation.isPending}
             onClick={() => createBoreholeMutation.mutate()}
           >
             <Plus size={18} />
             Create borehole
           </button>
+          {(!boreholeCode.trim() || boreholeFormErrors.length > 0) && (
+            <p className="field-form-hint" role="status">
+              {!boreholeCode.trim() ? "Enter a borehole code. " : ""}
+              {boreholeFormErrors.length > 0 ? `Enter numbers only for: ${boreholeFormErrors.join(", ")}.` : ""}
+            </p>
+          )}
         </section>
       )}
 
@@ -897,6 +1018,17 @@ export function FieldPwaApp() {
           <div className="field-card-heading">
             <h2>Attachments</h2>
             <span>{selectedBorehole?.code ?? "select borehole"}</span>
+          </div>
+          <div className="field-photo-depth">
+            <span>Photo depth (optional): the photo is added as a corebox at this depth</span>
+            <label>
+              From (m)
+              <input inputMode="decimal" value={photoFromDepth} onChange={(event) => setPhotoFromDepth(event.target.value)} />
+            </label>
+            <label>
+              To (m)
+              <input inputMode="decimal" value={photoToDepth} onChange={(event) => setPhotoToDepth(event.target.value)} />
+            </label>
           </div>
           <div className="field-upload-grid">
             <UploadButton label="Excel" fileType="excel" accept=".xlsx,.xls,.csv" onUpload={uploadToSelectedBorehole} />

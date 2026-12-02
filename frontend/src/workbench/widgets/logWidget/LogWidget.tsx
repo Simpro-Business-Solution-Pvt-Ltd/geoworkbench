@@ -26,6 +26,8 @@ import { LogWidgetFooter } from "./LogWidgetFooter";
 import { LogWidgetHeader } from "./LogWidgetHeader";
 import { useElementHeight } from "./useElementHeight";
 import { DepthInspection } from "./DepthInspection";
+import { useUserPreferences } from "../../../preferences/preferencesStore";
+import { formatDepthFixed } from "../../../preferences/userPreferences";
 
 type Props = {
   data: BoreholeWorkbench;
@@ -67,19 +69,20 @@ export function LogWidget({
 }: Props) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const dragSelectionRef = useRef<DragSelection | null>(null);
-  const store = useWorkbenchStore();
-  const {
-    selectedDepth,
-    contextMenu,
-    setContextMenu,
-    setSelectedDepth,
-    setHoveredObject,
-    tooltipsEnabled,
-    setTooltipsEnabled,
-    hiddenRuntimeCurves,
-    toggleRuntimeCurve,
-    resetRuntimeCurves,
-  } = store;
+  // Select single fields: subscribing to the whole store re-rendered every track on each hover and click.
+  const selectedDepth = useWorkbenchStore((state) => state.selectedDepth);
+  const contextMenu = useWorkbenchStore((state) => state.contextMenu);
+  const tooltipsEnabled = useWorkbenchStore((state) => state.tooltipsEnabled);
+  const hiddenRuntimeCurves = useWorkbenchStore((state) => state.hiddenRuntimeCurves);
+  const setContextMenu = useWorkbenchStore((state) => state.setContextMenu);
+  const setSelectedDepth = useWorkbenchStore((state) => state.setSelectedDepth);
+  const setHoveredObject = useWorkbenchStore((state) => state.setHoveredObject);
+  const setTooltipsEnabled = useWorkbenchStore((state) => state.setTooltipsEnabled);
+  const toggleRuntimeCurve = useWorkbenchStore((state) => state.toggleRuntimeCurve);
+  const resetRuntimeCurves = useWorkbenchStore((state) => state.resetRuntimeCurves);
+  const setDepthInspectionOpen = useWorkbenchStore((state) => state.setDepthInspectionOpen);
+  const preferences = useUserPreferences();
+  const depthUnit = preferences.depthUnit;
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
   const [dragSelection, setDragSelection] = useState<DragSelection | null>(null);
   const [ruler, setRuler] = useState<RulerState | null>(null);
@@ -145,6 +148,13 @@ export function LogWidget({
 
   useEffect(() => { setInspection(null); }, [data.id, widgetKey]);
 
+  const inspectionOpen = inspection !== null;
+  useEffect(() => {
+    if (!inspectionOpen) return;
+    setDepthInspectionOpen(true);
+    return () => setDepthInspectionOpen(false);
+  }, [inspectionOpen, setDepthInspectionOpen]);
+
   const resolvePointerDepth = useCallback(
     (clientY: number) => {
       const containerBounds = scrollRef.current?.getBoundingClientRect();
@@ -180,13 +190,13 @@ export function LogWidget({
     (event: TrackPointerEvent) => {
       if (event.type === "hover") {
         setRuler({ depth: event.depth, y: event.localY });
-        handleTrackPointerEvent(event, store);
+        handleTrackPointerEvent(event, useWorkbenchStore.getState());
         return;
       }
 
       if (event.type === "contextmenu") {
         setRuler({ depth: event.depth, y: event.localY });
-        handleTrackPointerEvent(event, store);
+        handleTrackPointerEvent(event, useWorkbenchStore.getState());
         return;
       }
 
@@ -237,14 +247,14 @@ export function LogWidget({
           }
         }
         const depth = Math.round(event.depth * 1000) / 1000;
-        handleTrackPointerEvent({ ...event, depth, type: "click" }, store);
+        handleTrackPointerEvent({ ...event, depth, type: "click" }, useWorkbenchStore.getState());
         if (["depth", "empty", "lithology-interval", "seam-interval", "curve-sample"].includes(event.object.kind)) {
           setSelectedDepth(depth);
           setInspection({ depth, x: event.nativeEvent.clientX, y: event.nativeEvent.clientY });
         }
       }
     },
-    [setSelectedDepth, store, zoomToDepthWindow],
+    [setSelectedDepth, zoomToDepthWindow],
   );
 
   const trackContext = useMemo<LogTrackContext>(
@@ -255,7 +265,7 @@ export function LogWidget({
       headerHeight,
       depthDomain: controlPlane.virtualDepth,
       visibleDepthSpan: viewport.visibleDepthSpan,
-      depthInspectionOpen: inspection !== null,
+      depthUnit,
       widthForTrack,
       dispatchTrackEvent,
       resolvePointerFromClient,
@@ -263,9 +273,9 @@ export function LogWidget({
     [
       controlPlane,
       data,
+      depthUnit,
       dispatchTrackEvent,
       headerHeight,
-      inspection,
       resolvePointerFromClient,
       viewport.scale,
       viewport.visibleDepthSpan,
@@ -315,7 +325,7 @@ export function LogWidget({
 
   const selectedDepthY = selectedDepth === null ? null : viewport.scale.depthToY(selectedDepth);
   const domainSpan = depthSpanSize(depthDomain);
-  const rulerLabel = ruler ? `${ruler.depth.toFixed(2)} m` : "";
+  const rulerLabel = ruler ? formatDepthFixed(ruler.depth, preferences) : "";
   const diagnostics = useMemo(
     () => buildLogWidgetControlPlaneDiagnostics(controlPlane.invariantSnapshot()),
     [controlPlane],
@@ -387,8 +397,8 @@ export function LogWidget({
               }}
             >
               <span>
-                {Math.min(dragSelection.startDepth, dragSelection.currentDepth).toFixed(2)}m -{" "}
-                {Math.max(dragSelection.startDepth, dragSelection.currentDepth).toFixed(2)}m
+                {formatDepthFixed(Math.min(dragSelection.startDepth, dragSelection.currentDepth), preferences)} -{" "}
+                {formatDepthFixed(Math.max(dragSelection.startDepth, dragSelection.currentDepth), preferences)}
               </span>
             </div>
           )}

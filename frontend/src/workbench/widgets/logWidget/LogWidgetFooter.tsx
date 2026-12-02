@@ -1,3 +1,6 @@
+import { useUserPreferences } from "../../../preferences/preferencesStore";
+import { formatDepthFixed, formatDepthRange } from "../../../preferences/userPreferences";
+
 type DiagnosticItem = {
   key: string;
   label: string;
@@ -39,14 +42,15 @@ export function LogWidgetFooter({
   onToggleTooltips,
   onToggleDiagnostics,
 }: Props) {
+  const preferences = useUserPreferences();
   return (
     <div className="log-footer">
       <div className="log-footer-main">
         <span>
-          Visible {visibleFromDepth.toFixed(2)}-{visibleToDepth.toFixed(2)} m
+          Visible {formatDepthRange(visibleFromDepth, visibleToDepth, preferences)}
         </span>
         <span>
-          Domain {domainFromDepth.toFixed(2)}-{domainToDepth.toFixed(2)} m ({domainSpan.toFixed(2)} m)
+          Domain {formatDepthRange(domainFromDepth, domainToDepth, preferences)} ({formatDepthFixed(domainSpan, preferences)})
         </span>
         <span>{scaleLabel} px/m</span>
         <button type="button" onClick={onZoomIn}>Zoom in</button>

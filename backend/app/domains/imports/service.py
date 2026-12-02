@@ -9,13 +9,14 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.storage_paths import local_file_reference
-from app.db.models import Borehole, LithologyInterval, SeamInterval, SourceImport, ImportProfile, SourceFile
+from app.db.models import Borehole, CoreImage, LithologyInterval, SeamInterval, SourceImport, ImportProfile, SourceFile
 from app.domains.imports.schemas import SourceFileCreate
+from app.services.upload_validation import validate_upload
 from app.services.excel_import import normalize_excel_workbook, import_excel_workbook, profile_excel_workbook
 from app.services.geophysical_pdf_import import (
     import_digitized_pdf_curves,
@@ -292,6 +293,66 @@ def safe_filename(filename: str) -> str:
     return clean or "upload.bin"
 
 
+PHOTO_FILE_TYPES = {"corebox_image", "site_photo", "images"}
+
+
+def link_photo_as_core_image(
+    db: Session,
+    source_file: SourceFile,
+    from_depth: float | None = None,
+    to_depth: float | None = None,
+) -> CoreImage:
+    """Turn an uploaded photo into a CoreImage so it shows in Coreboxes and the image track.
+
+    Before December 2026 photos stayed as "uploaded" source files until someone mapped them by hand.
+    The image is copied under settings.field_photo_root (served at /assets/field-photos). Depth is
+    optional: without it the photo is listed as "depth not mapped". Calling it twice for the same
+    source file returns the existing core image.
+    """
+    if source_file.borehole_id is None:
+        raise ValueError("Photo is not attached to a borehole")
+    existing = db.scalar(
+        select(CoreImage).where(
+            CoreImage.borehole_id == source_file.borehole_id,
+            CoreImage.file_path.like(f"field-photos/borehole-{source_file.borehole_id}/{source_file.id}-%"),
+        )
+    )
+    if existing is not None:
+        return existing
+    settings = get_settings()
+    storage_path = Path(source_file.storage_path)
+    source_path = storage_path if storage_path.is_absolute() else settings.repo_root / storage_path
+    relative = Path(f"borehole-{source_file.borehole_id}") / f"{source_file.id}-{safe_filename(source_file.original_name)}"
+    target = settings.field_photo_root / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source_path, target)
+    next_box = (
+        db.scalar(select(func.max(CoreImage.box_number)).where(CoreImage.borehole_id == source_file.borehole_id)) or 0
+    ) + 1
+    if from_depth is not None and to_depth is not None and to_depth < from_depth:
+        from_depth, to_depth = to_depth, from_depth
+    core_image = CoreImage(
+        borehole_id=source_file.borehole_id,
+        box_number=next_box,
+        name=source_file.original_name,
+        file_path=f"field-photos/{relative.as_posix()}",
+        from_depth=from_depth,
+        to_depth=to_depth,
+        image_metadata={
+            "source": "photo_upload",
+            "source_file_id": source_file.id,
+            "depth_source": "entered" if from_depth is not None else "not_mapped",
+            "captured_at": (source_file.file_metadata or {}).get("device_captured_at"),
+        },
+    )
+    db.add(core_image)
+    source_file.status = "linked_as_core_image" if from_depth is not None else "linked_pending_depth_mapping"
+    db.add(source_file)
+    db.commit()
+    db.refresh(core_image)
+    return core_image
+
+
 def upload_source_file(
     db: Session,
     file: UploadFile,
@@ -299,6 +360,7 @@ def upload_source_file(
     borehole_id: int | None,
     client_photo_id: str | None = None,
 ) -> SourceFile:
+    validate_upload(file_type, file.filename, file.file)
     if client_photo_id and borehole_id is not None:
         existing = db.execute(
             select(SourceFile).where(
@@ -770,20 +832,25 @@ def merge_source_file_into_borehole(
         db.refresh(source_file)
         return source_file, borehole.id, "merge_pending_review", summary
 
-    if source_file.file_type in {"corebox_image", "site_photo", "images"}:
+    if source_file.file_type in PHOTO_FILE_TYPES:
+        core_image = link_photo_as_core_image(db, source_file)
         summary = {
-            "merge_mode": "stored_as_borehole_file",
+            "merge_mode": "linked_as_core_image",
             "message": (
-                "Image file is stored against this borehole. Depth-to-corebox mapping should be "
-                "confirmed before it becomes an interval-linked core image."
+                f"Image added as corebox {core_image.box_number}. "
+                + (
+                    "Depth mapping is still needed before it lines up with the log."
+                    if core_image.from_depth is None
+                    else f"Mapped to {core_image.from_depth}-{core_image.to_depth} m."
+                )
             ),
+            "box_number": core_image.box_number,
         }
-        source_file.status = "linked_pending_depth_mapping"
         source_file.file_metadata = {**(source_file.file_metadata or {}), "merge_summary": summary}
         db.add(source_file)
         db.commit()
         db.refresh(source_file)
-        return source_file, borehole.id, "linked_pending_depth_mapping", summary
+        return source_file, borehole.id, source_file.status, summary
 
     if suffix in {".csv", ".txt"}:
         summary = {

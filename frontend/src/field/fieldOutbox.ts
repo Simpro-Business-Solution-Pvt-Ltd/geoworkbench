@@ -17,7 +17,15 @@ export type OutboxItem = {
   /** "waiting" = not sent yet; "rejected" = the server refused it (kept for the user to review). */
   state: "waiting" | "rejected";
   lastError?: string;
+  /** Username that saved the item. Only that user's session sends it, so a shared device never
+   * submits one geologist's interval under another's name. Older items have no owner. */
+  owner?: string | null;
 };
+
+/** True when the signed-in user may send this item (their own, or an item saved before owners were recorded). */
+export function isOwnOutboxItem(item: Pick<OutboxItem, "owner">, username: string | null | undefined): boolean {
+  return !item.owner || item.owner === username;
+}
 
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
 
@@ -135,6 +143,23 @@ export function isConnectionError(error: unknown, online: boolean): boolean {
   if (!online) return true;
   return error instanceof TypeError;
 }
+
+/** HTTP statuses that mean "try again later" rather than "this data is wrong". */
+const RETRYABLE_STATUSES = new Set([408, 429]);
+
+/**
+ * True when the request should be kept on the device and retried: no connection, or the server is
+ * unavailable or failing (5xx, timeout, rate limit). Before this, a server outage while the phone was
+ * online dropped the interval. Validation and permission errors (4xx) are not retried.
+ */
+export function isRetryableError(error: unknown, online: boolean): boolean {
+  if (isConnectionError(error, online)) return true;
+  const status = (error as { status?: unknown } | null)?.status;
+  return typeof status === "number" && (status >= 500 || RETRYABLE_STATUSES.has(status));
+}
+
+/** How often waiting items are retried while the device is online (the server may be down). */
+export const OUTBOX_RETRY_MS = 30_000;
 
 function isOutboxItem(value: unknown): value is OutboxItem {
   if (typeof value !== "object" || value === null) return false;

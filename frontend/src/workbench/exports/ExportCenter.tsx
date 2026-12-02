@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 
-import { exportDownloadUrl, listExportSourceFields } from "../../api/client";
+import { listExportSourceFields } from "../../api/client";
+import { ExportDownloadButton } from "./ExportDownloadButton";
 import { queryKeys } from "../../api/queryKeys";
 import type { BoreholeWorkbench, ExportJob, ExportProfile, ExportReadiness } from "../../api/types";
 import { mappingRowsFromTemplate } from "../templates/templateMappingSummary";
@@ -26,6 +27,9 @@ type Props = {
   savingProfile: boolean;
   archivingProfile: boolean;
   profileError: string | null;
+  /** Result of the last approval attempt, e.g. "Cannot approve: 2 validation error(s) remain." */
+  approvalMessage?: string | null;
+  exportError?: string | null;
   onCreate: (payload: {
     export_type: string;
     export_profile_id?: number | null;
@@ -122,10 +126,14 @@ export function ExportCenter({
   jobs,
   exportProfiles,
   creating,
+  approving,
   savingProfile,
   archivingProfile,
   profileError,
+  approvalMessage,
+  exportError,
   onCreate,
+  onApprove,
   onSaveExportProfile,
   onArchiveExportProfile,
   onOpenWorkbench,
@@ -180,6 +188,9 @@ export function ExportCenter({
     });
   };
   const hasBlockingReadinessIssue = readiness?.checks.some((check) => check.status === "fail") ?? false;
+  const approved = data.workflow_status === "approved_for_export";
+  // An "approved final" file may only be produced for an approved borehole; the server enforces the same rule.
+  const finalStageBlocked = stage === "approved_final" && !approved;
   const readinessTone = readiness?.ready ? "ready" : hasBlockingReadinessIssue ? "blocked" : "warning";
   const toggleSection = (key: keyof typeof sections) =>
     setSections((current) => ({ ...current, [key]: !current[key] }));
@@ -295,10 +306,28 @@ export function ExportCenter({
               </strong>
               <span>{readiness?.status ?? "checking"}</span>
             </div>
+            <div className={`export-status ${approved ? "ready" : "warning"}`}>
+              <strong>{approved ? "Approved for export" : "Not approved for export"}</strong>
+              <span>
+                {approved
+                  ? "Final stage available. Editing an interval withdraws approval."
+                  : "Draft stages can be exported. Approve to enable the approved final stage."}
+              </span>
+            </div>
+            {approvalMessage && <p className="export-message">{approvalMessage}</p>}
+            {finalStageBlocked && (
+              <p className="export-message warning">
+                Approved final needs an approved borehole. Approve it first or choose a draft stage.
+              </p>
+            )}
+            {exportError && <p className="export-message error">{exportError}</p>}
             <div className="export-actions">
+              <button type="button" disabled={approving || approved || hasBlockingReadinessIssue} onClick={onApprove}>
+                {approving ? "Approving..." : approved ? "Approved" : "Approve for export"}
+              </button>
               <button
                 type="button"
-                disabled={creating}
+                disabled={creating || finalStageBlocked}
                 onClick={() =>
                   onCreate({
                     export_type: exportType,
@@ -379,9 +408,7 @@ export function ExportCenter({
                 </div>
                 <small>{job.status}</small>
                 <div className="workflow-row-actions">
-                  <a className="download-link" href={exportDownloadUrl(job.id)}>
-                    Download
-                  </a>
+                  <ExportDownloadButton jobId={job.id} fileName={job.file_name} />
                 </div>
               </article>
             ))}

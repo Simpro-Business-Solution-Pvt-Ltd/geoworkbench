@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from sqlalchemy.orm import Session
 
+from app.domains.auth.router import require_permission
 from app.core.cache import get_cache_store
 from app.core.config import get_settings
 from app.core.realtime import publish_workbench_event
@@ -18,7 +19,7 @@ router = APIRouter()
 settings = get_settings()
 
 
-@router.post("/boreholes/{borehole_id}/suggestions/generate", response_model=list[AiSuggestionOut])
+@router.post("/boreholes/{borehole_id}/suggestions/generate", dependencies=[Depends(require_permission("ai.review"))], response_model=list[AiSuggestionOut])
 def generate_suggestions(borehole_id: int, db: Session = Depends(get_db)) -> list[AiSuggestionOut]:
     try:
         suggestions = service.generate_suggestions(db, borehole_id)
@@ -34,7 +35,7 @@ def generate_suggestions(borehole_id: int, db: Session = Depends(get_db)) -> lis
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.patch("/suggestions/{suggestion_id}", response_model=AiSuggestionOut)
+@router.patch("/suggestions/{suggestion_id}", dependencies=[Depends(require_permission("ai.review"))], response_model=AiSuggestionOut)
 def update_suggestion_status(
     suggestion_id: int, payload: AiSuggestionStatusPatch, db: Session = Depends(get_db)
 ) -> AiSuggestionOut:
@@ -52,7 +53,7 @@ def update_suggestion_status(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.post("/suggestions/{suggestion_id}/accept", response_model=AiSuggestionOut)
+@router.post("/suggestions/{suggestion_id}/accept", dependencies=[Depends(require_permission("ai.review"))], response_model=AiSuggestionOut)
 def accept_suggestion(suggestion_id: int, db: Session = Depends(get_db)) -> AiSuggestionOut:
     try:
         suggestion = service.accept_suggestion(db, suggestion_id)

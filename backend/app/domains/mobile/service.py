@@ -1,4 +1,5 @@
 from copy import deepcopy
+from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -62,7 +63,9 @@ def create_mobile_borehole(db: Session, payload: MobileBoreholeCreate) -> tuple[
     if existing is not None:
         return existing, False
     site = _get_or_create_site(db, payload)
-    total_depth = payload.current_depth or payload.total_depth or 0
+    # Total depth is the planned/total depth entered in the form. It used to be replaced by the
+    # current (drilled) depth, which lost the planned value; the current depth is kept separately.
+    total_depth = max(payload.total_depth or 0, payload.current_depth or 0)
     borehole = Borehole(
         site=site,
         code=payload.borehole_code,
@@ -74,6 +77,7 @@ def create_mobile_borehole(db: Session, payload: MobileBoreholeCreate) -> tuple[
         attributes={
             "capture_source": "mobile",
             "block": payload.site_code,
+            "current_depth": payload.current_depth,
             "collar": {
                 "coalgrid_easting": payload.coalgrid_easting,
                 "coalgrid_northing": payload.coalgrid_northing,
@@ -148,12 +152,21 @@ def submit_field_data(db: Session, payload: MobileFieldSubmissionCreate) -> tupl
     )
     borehole.field_submissions.append(submission)
 
+    # Runtime parameters (water level, drilling status, ...) are kept on each interval they were
+    # captured with, so the web workbench can show them. Before, they only lived in the raw payload.
+    runtime_parameters = [
+        parameter.model_dump(mode="json")
+        for parameter in payload.runtime_parameters
+        if str(parameter.name).strip() and str(parameter.value).strip()
+    ]
     if payload.apply_to_log and payload.lithology_intervals:
         start_index = len(borehole.lithology_intervals) + 1
         for index, item in enumerate(payload.lithology_intervals, start=start_index):
             borehole.lithology_intervals.append(
                 LithologyInterval(
-                    id=f"{borehole.code.lower()}-mobile-lith-{index}",
+                    # The suffix keeps ids unique when two submissions arrive at the same moment;
+                    # a count-only id made the second one fail with a duplicate-key error (500).
+                    id=f"{borehole.code.lower()}-mobile-lith-{index}-{uuid4().hex[:6]}",
                     source_row=None,
                     from_depth=item.from_depth,
                     to_depth=item.to_depth,
@@ -168,7 +181,7 @@ def submit_field_data(db: Session, payload: MobileFieldSubmissionCreate) -> tupl
                     structural_features=item.structural_features,
                     remark=item.remark,
                     attributes=merge_stage_metadata(
-                        {},
+                        {"runtime_parameters": runtime_parameters} if runtime_parameters else {},
                         FIELD_SUBMITTED,
                         source_type="mobile_interval_form",
                         source_name=payload.submission_type,
@@ -181,7 +194,7 @@ def submit_field_data(db: Session, payload: MobileFieldSubmissionCreate) -> tupl
             if item.seam_name and item.seam_name.strip() and item.to_depth > item.from_depth:
                 borehole.seam_intervals.append(
                     SeamInterval(
-                        id=f"{borehole.code.lower()}-mobile-seam-{index}",
+                        id=f"{borehole.code.lower()}-mobile-seam-{index}-{uuid4().hex[:6]}",
                         source_row=None,
                         name=item.seam_name.strip(),
                         from_depth=item.from_depth,

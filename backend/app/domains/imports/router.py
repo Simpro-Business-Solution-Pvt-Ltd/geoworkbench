@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.core.realtime import publish_workbench_event
 from app.db.session import get_db
-from app.domains.auth.router import admin_user
+from app.domains.auth.router import require_permission
 from app.domains.imports import service
 from app.domains.imports.schemas import (
     ImportProfileArchive,
@@ -47,7 +47,7 @@ def list_profiles(db: Session = Depends(get_db)) -> list[ImportProfileOut]:
 def create_profile(
     payload: ImportProfileCreate,
     db: Session = Depends(get_db),
-    _: object = Depends(admin_user),
+    _: object = Depends(require_permission("import.manage")),
 ) -> ImportProfileOut:
     try:
         profile = service.create_import_profile(
@@ -64,7 +64,7 @@ def update_profile(
     profile_id: int,
     payload: ImportProfilePatch,
     db: Session = Depends(get_db),
-    _: object = Depends(admin_user),
+    _: object = Depends(require_permission("import.manage")),
 ) -> ImportProfileOut:
     try:
         profile = service.update_import_profile(
@@ -86,7 +86,7 @@ def archive_profile(
     profile_id: int,
     payload: ImportProfileArchive,
     db: Session = Depends(get_db),
-    _: object = Depends(admin_user),
+    _: object = Depends(require_permission("import.manage")),
 ) -> ImportProfileOut:
     try:
         profile = service.set_import_profile_archived(db, profile_id, payload.archived)
@@ -100,7 +100,7 @@ def archive_profile(
 @router.post("/profiles/inspect-sample")
 def inspect_template_sample(
     file: UploadFile = File(...),
-    _: object = Depends(admin_user),
+    _: object = Depends(require_permission("import.manage")),
 ) -> dict:
     """First rows of each sheet of a sample workbook, for the template builder."""
     with service.temporary_upload(file) as path:
@@ -115,7 +115,7 @@ def test_template(
     file: UploadFile = File(...),
     mapping: str = Form(...),
     borehole_code: str | None = Form(default=None),
-    _: object = Depends(admin_user),
+    _: object = Depends(require_permission("import.manage")),
 ) -> dict:
     """Dry run: read a sample with a draft template. Nothing is written."""
     with service.temporary_upload(file) as path:
@@ -135,7 +135,7 @@ def list_source_files(
     return service.list_source_files(db, borehole_id=borehole_id)
 
 
-@router.post("/source-files", response_model=SourceFileOut)
+@router.post("/source-files", dependencies=[Depends(require_permission("import.manage"))], response_model=SourceFileOut)
 def create_source_file(
     payload: SourceFileCreate, db: Session = Depends(get_db)
 ) -> SourceFileOut:
@@ -150,14 +150,17 @@ def create_source_file(
     return source_file
 
 
-@router.post("/upload", response_model=SourceFileOut)
+@router.post("/upload", dependencies=[Depends(require_permission("import.manage"))], response_model=SourceFileOut)
 def upload_source_file(
     file: UploadFile = File(...),
     file_type: str = Form(...),
     borehole_id: int | None = Form(default=None),
     db: Session = Depends(get_db),
 ) -> SourceFileOut:
-    source_file = service.upload_source_file(db, file=file, file_type=file_type, borehole_id=borehole_id)
+    try:
+        source_file = service.upload_source_file(db, file=file, file_type=file_type, borehole_id=borehole_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     publish_workbench_event(
         "workbench.source_file.uploaded",
         borehole_id=source_file.borehole_id,
@@ -168,7 +171,7 @@ def upload_source_file(
     return source_file
 
 
-@router.patch("/source-files/{source_file_id}", response_model=SourceFileOut)
+@router.patch("/source-files/{source_file_id}", dependencies=[Depends(require_permission("import.manage"))], response_model=SourceFileOut)
 def update_source_file_status(
     source_file_id: int, payload: SourceFileStatusPatch, db: Session = Depends(get_db)
 ) -> SourceFileOut:
@@ -186,7 +189,7 @@ def update_source_file_status(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.post("/source-files/{source_file_id}/process", response_model=SourceFileProcessOut)
+@router.post("/source-files/{source_file_id}/process", dependencies=[Depends(require_permission("import.manage"))], response_model=SourceFileProcessOut)
 def process_source_file(source_file_id: int, db: Session = Depends(get_db)) -> SourceFileProcessOut:
     try:
         source_file, source_import, summary = service.process_source_file(db, source_file_id)
@@ -206,7 +209,7 @@ def process_source_file(source_file_id: int, db: Session = Depends(get_db)) -> S
     )
 
 
-@router.post("/source-files/{source_file_id}/import-borehole", response_model=SourceFileImportOut)
+@router.post("/source-files/{source_file_id}/import-borehole", dependencies=[Depends(require_permission("import.manage"))], response_model=SourceFileImportOut)
 def import_source_file_as_borehole(
     source_file_id: int, db: Session = Depends(get_db)
 ) -> SourceFileImportOut:
@@ -231,7 +234,7 @@ def import_source_file_as_borehole(
     )
 
 
-@router.post("/source-files/{source_file_id}/merge", response_model=SourceFileMergeOut)
+@router.post("/source-files/{source_file_id}/merge", dependencies=[Depends(require_permission("import.manage"))], response_model=SourceFileMergeOut)
 def merge_source_file_into_borehole(
     source_file_id: int,
     payload: SourceFileMergeRequest | None = None,

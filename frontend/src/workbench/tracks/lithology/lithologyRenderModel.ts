@@ -1,3 +1,5 @@
+import { usePreferencesStore } from "../../../preferences/preferencesStore";
+import { toDisplayDepth } from "../../../preferences/userPreferences";
 import type { CSSProperties } from "react";
 
 import type { LithologyInterval } from "../../../api/types";
@@ -45,10 +47,15 @@ export function buildLithologyRenderModel(
       ...scale.intervalToStyle(interval.from_depth, interval.to_depth),
       backgroundColor: interval.display_color ?? pattern.color,
     },
-    title: `${formatDepth(interval.from_depth)}-${formatDepth(interval.to_depth)}m ${interval.lithology_code ?? ""}`.trim(),
+    title: `${formatDepth(interval.from_depth)}-${formatDepth(interval.to_depth)}${depthUnit()} ${interval.lithology_code ?? ""}`.trim(),
   };
 }
 
 function formatDepth(depth: number) {
-  return Number.isInteger(depth) ? String(depth) : depth.toFixed(2).replace(/\.?0+$/, "");
+  const value = toDisplayDepth(depth, usePreferencesStore.getState().preferences);
+  return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/.?0+$/, "");
+}
+
+function depthUnit() {
+  return usePreferencesStore.getState().preferences.depthUnit;
 }

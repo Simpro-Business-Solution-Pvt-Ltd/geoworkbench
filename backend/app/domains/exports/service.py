@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
 from app.core.storage_paths import local_file_reference
-from app.db.models import Borehole, Curve, ExportJob, ExportProfile
+from app.db.models import Borehole, Curve, CurveSample, ExportJob, ExportProfile, Site
 from app.services.curve_dictionary import curve_dictionary_mapping
 
 SUPPORTED_EXPORT_TYPES = {"corrected_lithology_xlsx", "corrected_lithology_csv", "curves_las", "curves_csv"}
@@ -110,12 +110,46 @@ def _load_borehole(db: Session, borehole_id: int) -> Borehole:
             selectinload(Borehole.ai_suggestions),
             selectinload(Borehole.source_files),
             selectinload(Borehole.source_imports),
-            selectinload(Borehole.curves).selectinload(Curve.samples),
+            # Curve samples are not loaded here: a full borehole has hundreds of thousands of them.
+            # Curve exports read them with _curve_sample_table(), readiness checks with an EXISTS query.
+            selectinload(Borehole.curves),
+            selectinload(Borehole.site).selectinload(Site.project),
         )
     )
     if borehole is None:
         raise ValueError("Borehole not found")
     return borehole
+
+
+def _curve_sample_table(
+    db: Session, curves: list[Curve], from_depth: float | None, to_depth: float | None
+) -> tuple[list[float], dict[tuple[str, float], float]]:
+    """Depths and (curve key, depth) -> value for the given curves, read as plain rows.
+
+    Loading samples as ORM objects made a 13-curve, 790k-sample LAS export take about 100 s.
+    """
+    if not curves:
+        return [], {}
+    key_by_id = {curve.id: curve.key for curve in curves}
+    query = select(CurveSample.curve_id, CurveSample.depth, CurveSample.value).where(
+        CurveSample.curve_id.in_(list(key_by_id))
+    )
+    if from_depth is not None:
+        query = query.where(CurveSample.depth >= from_depth)
+    if to_depth is not None:
+        query = query.where(CurveSample.depth <= to_depth)
+    values: dict[tuple[str, float], float] = {}
+    depths: set[float] = set()
+    for curve_id, depth, value in db.execute(query):
+        values[(key_by_id[curve_id], depth)] = value
+        depths.add(depth)
+    return sorted(depths), values
+
+
+def _las_number(value: float, decimals: int) -> str:
+    """Fixed-point LAS value with up to `decimals` places and at least one, e.g. 42.0, 2.37199."""
+    text = f"{value:.{decimals}f}".rstrip("0")
+    return text + "0" if text.endswith(".") else text
 
 
 def ensure_default_export_profiles(db: Session) -> None:
@@ -305,7 +339,9 @@ def export_readiness(db: Session, borehole_id: int) -> dict:
     warning_count = len([item for item in borehole.validation_issues if item.severity == "warning"])
     open_suggestions = len([item for item in borehole.ai_suggestions if item.status == "open"])
     has_excel = any(item.file_type == "excel" for item in borehole.source_files) or bool(borehole.source_workbook)
-    has_curves = any(curve.samples for curve in borehole.curves)
+    has_curves = bool(borehole.curves) and db.scalar(
+        select(CurveSample.id).where(CurveSample.curve_id.in_([curve.id for curve in borehole.curves])).limit(1)
+    ) is not None
 
     checks = [
         {
@@ -343,6 +379,14 @@ def export_readiness(db: Session, borehole_id: int) -> dict:
             "label": "Geophysical curves available",
             "status": "pass" if has_curves else "warning",
             "detail": f"{len(borehole.curves)} curve track(s)",
+        },
+        {
+            "key": "export_approval",
+            "label": "Approved for export",
+            "status": "pass" if borehole.workflow_status == APPROVED_STATUS else "warning",
+            "detail": "Approved: final stage available"
+            if borehole.workflow_status == APPROVED_STATUS
+            else "Not approved: only draft stages can be exported",
         },
     ]
     ready = error_count == 0
@@ -661,19 +705,7 @@ def export_curves_csv(
     )
     from_depth = export_settings.get("from_depth")
     to_depth = export_settings.get("to_depth")
-    depths = sorted(
-        {
-            sample.depth
-            for curve in curves
-            for sample in curve.samples
-            if (from_depth is None or sample.depth >= from_depth) and (to_depth is None or sample.depth <= to_depth)
-        }
-    )
-    values = {
-        (curve.key, sample.depth): sample.value
-        for curve in curves
-        for sample in curve.samples
-    }
+    depths, values = _curve_sample_table(db, curves, from_depth, to_depth)
 
     with path.open("w", encoding="utf-8-sig", newline="") as handle:
         fieldnames = ["depth"] + [curve.key for curve in curves]
@@ -726,36 +758,41 @@ def export_curves_las(
     )
     from_depth = export_settings.get("from_depth")
     to_depth = export_settings.get("to_depth")
-    depths = sorted(
-        {
-            sample.depth
-            for curve in curves
-            for sample in curve.samples
-            if (from_depth is None or sample.depth >= from_depth) and (to_depth is None or sample.depth <= to_depth)
-        }
-    )
-    values = {
-        (curve.key, sample.depth): sample.value
-        for curve in curves
-        for sample in curve.samples
-    }
+    depths, values = _curve_sample_table(db, curves, from_depth, to_depth)
+    # LAS 2.0 requires STRT, STOP, STEP and NULL in ~Well. STEP is 0 when the spacing is irregular.
+    null_value = "-999.25"
+    start = depths[0] if depths else 0.0
+    stop = depths[-1] if depths else float(borehole.total_depth or 0)
+    steps = {round(after - before, 4) for before, after in zip(depths, depths[1:])}
+    step = steps.pop() if len(steps) == 1 else 0.0
+    site = borehole.site
+    project = site.project if site is not None else None
     with path.open("w", encoding="utf-8", newline="\n") as handle:
         handle.write("~Version Information\n")
         handle.write("VERS.                  2.0 : CWLS LAS version\n")
         handle.write("WRAP.                   NO : One line per depth step\n")
         handle.write("~Well Information\n")
+        handle.write(f"STRT.M {_las_number(start, 4)} : Start depth\n")
+        handle.write(f"STOP.M {_las_number(stop, 4)} : Stop depth\n")
+        handle.write(f"STEP.M {_las_number(step, 4)} : Step (0 = irregular)\n")
+        handle.write(f"NULL. {null_value} : Null value\n")
+        if project is not None:
+            handle.write(f"COMP. {project.name or project.code} : Company / project\n")
         handle.write(f"WELL. {borehole.code} : Borehole code\n")
-        handle.write(f"STOP.M {borehole.total_depth} : Stop depth\n")
+        if site is not None:
+            handle.write(f"FLD . {site.name or site.code} : Field / site\n")
+        handle.write(f"DATE. {datetime.now().strftime('%d.%m.%Y')} : Export date\n")
         handle.write("~Curve Information\n")
         handle.write("DEPT.M : Depth\n")
         for curve in curves:
             handle.write(f"{curve.key.upper()}.{curve.unit} : {curve.label}\n")
         handle.write("~ASCII\n")
         for depth in depths:
-            row = [f"{depth:.2f}"]
+            row = [_las_number(depth, 4)]
             for curve in curves:
                 value = values.get((curve.key, depth))
-                row.append("-999.25" if value is None else f"{value:.4f}")
+                # Six decimals keep the stored precision; values used to be rounded to four.
+                row.append(null_value if value is None else _las_number(value, 6))
             handle.write(" ".join(row) + "\n")
 
     job = ExportJob(
@@ -788,6 +825,7 @@ def create_export(
     export_profile_id: int | None = None,
     export_settings: dict | None = None,
 ) -> ExportJob:
+    _require_approval_for_final_stage(db, borehole_id, export_settings)
     profile = _profile_for_export(db, export_type, export_profile_id)
     if export_type == "corrected_lithology_csv":
         return export_corrected_lithology_csv(db, borehole_id, profile=profile, export_settings=export_settings)
@@ -798,6 +836,27 @@ def create_export(
     if export_type == "curves_las":
         return export_curves_las(db, borehole_id, profile=profile, export_settings=export_settings)
     raise ValueError("Unsupported export type")
+
+
+APPROVED_FINAL_STAGE = "approved_final"
+APPROVED_STATUS = "approved_for_export"
+
+
+def _require_approval_for_final_stage(db: Session, borehole_id: int, export_settings: dict | None) -> None:
+    """An export labelled "approved final" is only produced for a borehole that has been approved.
+
+    Without this a raw, never-reviewed borehole could be delivered in a file that says it is final.
+    """
+    if (export_settings or {}).get("stage") != APPROVED_FINAL_STAGE:
+        return
+    borehole = db.get(Borehole, borehole_id)
+    if borehole is None:
+        raise ValueError("Borehole not found")
+    if borehole.workflow_status != APPROVED_STATUS:
+        raise ValueError(
+            f"{borehole.code} is not approved for export, so an approved final export cannot be created. "
+            "Approve the borehole first, or export a draft stage."
+        )
 
 
 def list_exports(db: Session, borehole_id: int) -> list[ExportJob]:

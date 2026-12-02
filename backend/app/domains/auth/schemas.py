@@ -99,12 +99,15 @@ class TokenOut(BaseModel):
     token: str
     user: UserOut
     expires_at: str
+    # Access Matrix permissions of the user, so clients can hide actions the role cannot use.
+    permissions: list[str] = []
 
 
 class SessionOut(BaseModel):
     user: UserOut
     expires_at: str
     client_type: str
+    permissions: list[str] = []
 
 
 class LogoutOut(BaseModel):

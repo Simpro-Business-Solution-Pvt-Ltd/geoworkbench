@@ -42,6 +42,7 @@ from app.services.validation.borehole_validation import replace_validation_issue
 
 
 COREBOX_ROOT_NAME = "MTSE-65(PBH 62)"
+FIELD_PHOTO_PREFIX = "field-photos/"
 
 
 def corebox_asset_name(relative_path: str | None) -> str | None:
@@ -187,7 +188,9 @@ def _select_display_layout(borehole: Borehole, display_layout_id: int | None = N
     return layouts[0] if layouts else None
 
 
-def get_workbench(db: Session, borehole_id: int, display_layout_id: int | None = None) -> BoreholeWorkbenchOut:
+def get_workbench(
+    db: Session, borehole_id: int, display_layout_id: int | None = None, *, sample_limit: int | None = None
+) -> BoreholeWorkbenchOut:
     borehole = db.scalar(
         select(Borehole)
         .where(Borehole.id == borehole_id)
@@ -209,7 +212,9 @@ def get_workbench(db: Session, borehole_id: int, display_layout_id: int | None =
 
     curves = []
     for curve in sorted(borehole.curves, key=lambda item: item.key):
-        samples, display_metadata = display_curve_samples(db, curve)
+        samples, display_metadata = (
+            display_curve_samples(db, curve, max_samples=sample_limit) if sample_limit else display_curve_samples(db, curve)
+        )
         curves.append(CurveOut(
             id=curve.id,
             key=curve.key,
@@ -259,7 +264,11 @@ def get_workbench(db: Session, borehole_id: int, display_layout_id: int | None =
         effective_from = from_depth if from_depth is not None else image.from_depth
         effective_to = to_depth if to_depth is not None else image.to_depth
         depth_source = "entered" if (effective_from is not None and effective_to is not None) else "inferred"
-        original_url = f"/assets/corebox/{original_name}"
+        if (image.file_path or "").startswith(FIELD_PHOTO_PREFIX):
+            # Photo uploaded from the field PWA or Import Center (see imports.service.link_photo_as_core_image).
+            original_url = f"/assets/{image.file_path}"
+        else:
+            original_url = f"/assets/corebox/{original_name}"
         images.append(
             CoreImageOut(
                 box_number=image.box_number,
@@ -435,6 +444,25 @@ def _decimate_curve_samples(samples: list[CurveSample], max_samples: int | None)
     if len(interior) <= interior_slots:
         return samples
 
+    # Keep the minimum and maximum of each depth bucket so thin beds and spikes stay visible,
+    # which plain striding would drop.
+    buckets = interior_slots // 2
+    if buckets >= 1:
+        bucket_size = len(interior) / buckets
+        selected = [samples[0]]
+        for bucket in range(buckets):
+            chunk = interior[int(bucket * bucket_size) : int((bucket + 1) * bucket_size)]
+            if not chunk:
+                continue
+            low = min(chunk, key=lambda sample: sample.value)
+            high = max(chunk, key=lambda sample: sample.value)
+            if low is high:
+                selected.append(low)
+            else:
+                selected.extend(sorted((low, high), key=lambda sample: (sample.depth, sample.id)))
+        selected.append(samples[-1])
+        return selected
+
     step = len(interior) / interior_slots
     selected = [samples[0]]
     selected.extend(
@@ -496,10 +524,31 @@ def update_lithology_interval(
         )
         db.flush()
         _create_revision(db, interval.borehole_id, actor, f"Correction to {interval.id}")
+        _withdraw_export_approval(db, interval.borehole_id, actor, interval.id)
     db.add(interval)
     db.commit()
     db.refresh(interval)
     return interval
+
+
+def _withdraw_export_approval(db: Session, borehole_id: int, actor: str, interval_id: str) -> None:
+    """A correction after approval changes the approved data, so the borehole must be approved again."""
+    borehole = db.get(Borehole, borehole_id)
+    if borehole is None or borehole.workflow_status != "approved_for_export":
+        return
+    borehole.workflow_status = "central_corrected"
+    db.add(
+        CorrectionAudit(
+            borehole_id=borehole.id,
+            interval_id=interval_id,
+            entity_type="borehole",
+            changed_by=actor,
+            change_reason="Export approval withdrawn: interval corrected after approval",
+            before_values={"workflow_status": "approved_for_export"},
+            after_values={"workflow_status": borehole.workflow_status},
+        )
+    )
+    db.add(borehole)
 
 
 def _build_evidence_reference(patch: LithologyIntervalPatch) -> dict | None:

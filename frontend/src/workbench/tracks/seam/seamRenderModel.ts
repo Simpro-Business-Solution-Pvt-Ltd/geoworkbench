@@ -1,3 +1,5 @@
+import { usePreferencesStore } from "../../../preferences/preferencesStore";
+import { toDisplayDepth } from "../../../preferences/userPreferences";
 import type { CSSProperties } from "react";
 
 import type { SeamInterval } from "../../../api/types";
@@ -35,7 +37,7 @@ export function buildSeamRenderModel(
   return {
     seam,
     key: seam.id,
-    title: `${seam.name}: ${formatDepth(seam.from_depth)}-${formatDepth(seam.to_depth)}m`,
+    title: `${seam.name}: ${formatDepth(seam.from_depth)}-${formatDepth(seam.to_depth)}${depthUnit()}`,
     style: {
       ...scale.intervalToStyle(seam.from_depth, seam.to_depth),
       minHeight: "4px",
@@ -46,5 +48,10 @@ export function buildSeamRenderModel(
 }
 
 function formatDepth(depth: number) {
-  return Number.isInteger(depth) ? String(depth) : depth.toFixed(2).replace(/\.?0+$/, "");
+  const value = toDisplayDepth(depth, usePreferencesStore.getState().preferences);
+  return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/.?0+$/, "");
+}
+
+function depthUnit() {
+  return usePreferencesStore.getState().preferences.depthUnit;
 }

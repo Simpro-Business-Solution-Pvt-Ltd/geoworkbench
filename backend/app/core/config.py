@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     database_url: str | None = None
     upload_root: Path | None = None
     export_root: Path | None = None
+    # Copies of field/corebox photos, served read-only at /assets/field-photos so they can be shown
+    # as core images. Only images go here; other uploads stay private under upload_root.
+    field_photo_root: Path | None = None
     object_storage_provider: str = "local"
     s3_endpoint_url: str | None = None
     s3_bucket: str = "geoworkbench"
@@ -66,6 +69,9 @@ class Settings(BaseSettings):
             self.upload_root = self.repo_root / "runtime-data" / "uploads"
         if self.export_root is None:
             self.export_root = self.repo_root / "runtime-data" / "exports"
+        if self.field_photo_root is None:
+            # Next to the uploads folder, so it lives in the same persistent runtime-data volume.
+            self.field_photo_root = self.upload_root.parent / "core-photos"
         return self
 
 

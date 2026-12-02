@@ -1,21 +1,25 @@
+import { useCan } from "../../../auth/permissionsStore";
 import { useWorkbenchStore } from "../workbenchStore";
 import { RuntimeWidgetFrame } from "./RuntimeWidgetFrame";
 import type { DisplayRuntimeProps } from "./runtimeTypes";
 
-export function ValidationWidget(props: DisplayRuntimeProps) {
+export function ValidationWidget({ title, ...props }: DisplayRuntimeProps & { title?: string }) {
+  const canReview = useCan("ai.review");
   const errors = props.data.validation_issues.filter((issue) => issue.severity === "error").length;
   const warnings = props.data.validation_issues.filter((issue) => issue.severity === "warning").length;
   const info = props.data.validation_issues.filter((issue) => issue.severity === "info").length;
   return (
-    <RuntimeWidgetFrame title="Validation">
-      <button
-        type="button"
-        className="full-width-action"
-        disabled={props.validationRunning}
-        onClick={props.onRunValidation}
-      >
-        {props.validationRunning ? "Running validation..." : "Run validation"}
-      </button>
+    <RuntimeWidgetFrame title={title || "Validation"}>
+      {canReview && (
+        <button
+          type="button"
+          className="full-width-action"
+          disabled={props.validationRunning}
+          onClick={props.onRunValidation}
+        >
+          {props.validationRunning ? "Running validation..." : "Run validation"}
+        </button>
+      )}
       <div className="validation-summary">
         <span>{errors} errors</span>
         <span>{warnings} warnings</span>

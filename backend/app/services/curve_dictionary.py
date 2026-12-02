@@ -14,11 +14,11 @@ class CurveDefinition:
 
 CURVE_DEFINITIONS: tuple[CurveDefinition, ...] = (
     CurveDefinition("gamma", "gamma-ray", "Natural Gamma", "API", "#ef4444", ("NG", "NGAM", "GR", "GAMMA", "CGR", "SGR")),
-    CurveDefinition("resistivity", "resistivity", "Resistivity", "ohm.m", "#2563eb", ("RS", "RES", "RESD", "RESS", "HRD", "SPR", "16N", "64N")),
+    CurveDefinition("resistivity", "resistivity", "Resistivity", "ohm.m", "#2563eb", ("RS", "RES", "RESD", "RESS", "HRD", "16N", "64N")),
     CurveDefinition("density", "density", "Density", "g/cc", "#16a34a", ("DENS", "DEN", "RHOB", "LSD")),
     CurveDefinition("caliper", "caliper", "Caliper", "mm", "#d97706", ("CL", "CAL", "CALI", "CALP", "CALIPER")),
     CurveDefinition("sp", "spontaneous-potential", "Spontaneous Potential", "mV", "#7c3aed", ("SP",)),
-    CurveDefinition("point_resistance", "point-resistance", "Point Resistance", "ohm.m", "#f97316", ("PR",)),
+    CurveDefinition("point_resistance", "point-resistance", "Point Resistance", "ohm", "#f97316", ("PR", "SPR")),
     CurveDefinition("bed_resolution_density", "bed-resolution-density", "Bed Resolution Density", "cps", "#22c55e", ("BD",)),
     CurveDefinition("neutron", "neutron", "Neutron", "cps", "#84cc16", ("NN",)),
     CurveDefinition("inclination", "deviation", "Inclination", "deg", "#0f766e", ("DV", "INC", "INCL", "INCLINATION")),

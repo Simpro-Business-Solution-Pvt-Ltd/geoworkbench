@@ -44,9 +44,9 @@ export function inferLogWidgetDepthSpan(data: BoreholeWorkbench, tracks: Display
     toDepth: Math.max(0, Number(data.total_depth) || 0),
   };
 
-  if (!fallbackSpan.toDepth || !Number.isFinite(fallbackSpan.toDepth)) {
-    return { fromDepth: 0, toDepth: 1 };
-  }
+  // A borehole created with total depth 0 (the New Borehole default) still has data to show: the span
+  // comes from its intervals, images and curves below. Before, it showed 0-1 m and hid imported logs.
+  const hasTotalDepth = fallbackSpan.toDepth > 0 && Number.isFinite(fallbackSpan.toDepth);
 
   const addFromIntervals = (intervals: Array<{ from_depth: number; to_depth: number }>) => {
     for (const interval of intervals) {
@@ -98,9 +98,11 @@ export function inferLogWidgetDepthSpan(data: BoreholeWorkbench, tracks: Display
   }
 
   if (hasTrack("depthAxis") || hasTrack("depth-axis")) {
-    spans.push(fallbackSpan);
-  } else if (spans.length === 0) {
-    return fallbackSpan.toDepth > 0 ? fallbackSpan : { fromDepth: 0, toDepth: 1 };
+    // The depth axis always starts at the collar.
+    spans.push(hasTotalDepth ? fallbackSpan : { fromDepth: 0, toDepth: 0 });
+  }
+  if (spans.length === 0) {
+    return hasTotalDepth ? fallbackSpan : { fromDepth: 0, toDepth: 1 };
   }
 
   let fromDepth = spans[0].fromDepth;
@@ -112,7 +114,7 @@ export function inferLogWidgetDepthSpan(data: BoreholeWorkbench, tracks: Display
   }
 
   if (!Number.isFinite(fromDepth) || !Number.isFinite(toDepth) || toDepth <= fromDepth) {
-    return fallbackSpan.toDepth > 0 ? fallbackSpan : { fromDepth: 0, toDepth: 1 };
+    return hasTotalDepth ? fallbackSpan : { fromDepth: 0, toDepth: 1 };
   }
 
   return { fromDepth, toDepth };

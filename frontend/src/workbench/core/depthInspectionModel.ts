@@ -21,6 +21,12 @@ export function readingAtDepth(samples: CurveSample[], depth: number) {
   return { sample, distance: Math.abs(sample.depth - depth) };
 }
 
+/** Import-time unit warnings for a curve, e.g. caliper values that look like inches under an mm label. */
+export function curveUnitWarnings(curve: { curve_metadata?: Record<string, unknown> | null }): string[] {
+  const warnings = curve.curve_metadata?.unit_warnings;
+  return Array.isArray(warnings) ? warnings.filter((item): item is string => typeof item === "string") : [];
+}
+
 export function formatReading(value: number): string {
   return new Intl.NumberFormat("en", { maximumSignificantDigits: 6 }).format(value);
 }

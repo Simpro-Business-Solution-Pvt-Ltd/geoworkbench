@@ -44,7 +44,12 @@ def test_curves_las_export_writes_selected_curves_and_null_values(tmp_path: Path
         assert "WELL. BH-LAS-01 : Borehole code" in content
         assert "NGAMMA.API : Natural Gamma" in content
         assert "RES.ohm-m : Resistivity" in content
-        assert "~ASCII\n1.00 42.0000 -999.25\n2.00 48.0000 18.0000\n" in content
+        assert "~ASCII\n1.0 42.0 -999.25\n2.0 48.0 18.0\n" in content
+        # LAS 2.0 header fields that were missing before December 2026.
+        assert "STRT.M 1.0 : Start depth" in content
+        assert "STOP.M 2.0 : Stop depth" in content
+        assert "STEP.M 1.0 : Step (0 = irregular)" in content
+        assert "NULL. -999.25 : Null value" in content
     finally:
         settings.repo_root = original_repo_root
         settings.export_root = original_export_root

@@ -1,4 +1,5 @@
 import type { BoreholeWorkbench, DisplayTrack } from "../../api/types";
+import type { DepthUnit } from "../../preferences/userPreferences";
 import type { DepthSpan } from "./depthDomain";
 import type { DepthScale } from "./depthScale";
 import type { LogWidgetControlPlane } from "./logWidgetControlPlane";
@@ -11,7 +12,8 @@ export type LogTrackContext = {
   headerHeight: number;
   depthDomain: DepthSpan;
   visibleDepthSpan: DepthSpan;
-  depthInspectionOpen?: boolean;
+  /** Unit depths are shown in. Depths are always stored and positioned in metres. */
+  depthUnit: DepthUnit;
   widthForTrack: (track: DisplayTrack) => string;
   dispatchTrackEvent: (event: TrackPointerEvent) => void;
   resolvePointerFromClient: (

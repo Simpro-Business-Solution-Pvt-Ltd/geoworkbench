@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.domains.auth.router import require_permission
 from app.core.realtime import publish_workbench_event
 from app.db.models import Borehole, Curve
 from app.db.session import get_db
@@ -12,7 +13,7 @@ from app.services.validation.borehole_validation import replace_validation_issue
 router = APIRouter()
 
 
-@router.post("/boreholes/{borehole_id}/run", response_model=list[ValidationIssueOut])
+@router.post("/boreholes/{borehole_id}/run", dependencies=[Depends(require_permission("ai.review"))], response_model=list[ValidationIssueOut])
 def run_borehole_validation(
     borehole_id: int, db: Session = Depends(get_db)
 ) -> list[ValidationIssueOut]:

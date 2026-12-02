@@ -11,7 +11,7 @@ export type DepthTickRenderModel = {
 
 export function buildDepthTickRenderModels(
   scale: DepthScale,
-  options: { targetPixelSpacing: number },
+  options: { targetPixelSpacing: number; unitFactor?: number; unitLabel?: string },
 ): DepthTickRenderModel[] {
   const pixelsPerMeter = scale.drawableHeight / scale.domainSpan;
   return generateDepthTicks({
@@ -19,6 +19,8 @@ export function buildDepthTickRenderModels(
     toDepth: scale.toDepth,
     targetPixelSpacing: options.targetPixelSpacing,
     pixelsPerMeter,
+    unitFactor: options.unitFactor,
+    unitLabel: options.unitLabel,
   }).map((tick) => ({
     key: String(tick.depth),
     depth: tick.depth,

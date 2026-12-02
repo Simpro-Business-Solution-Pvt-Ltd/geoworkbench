@@ -277,7 +277,7 @@ export function DisplayEditorDialog({
                 >
                   {cloning ? "Cloning..." : "Clone display"}
                 </button>
-                <button className="editor-action-secondary" type="button" disabled={resetting || saving} onClick={onReset}>
+                <button className="editor-action-secondary" type="button" disabled={resetting || saving} onClick={() => window.confirm("Reset this display to the default layout? Your widget, track and curve changes to this display will be replaced.") && onReset()}>
                   {resetting ? "Resetting..." : "Reset default"}
                 </button>
                 <button

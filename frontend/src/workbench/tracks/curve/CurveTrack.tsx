@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 
 import type { BoreholeWorkbench, DisplayTrack } from "../../../api/types";
 import type { LogTrackContext } from "../../core/logTrackContext";
@@ -6,9 +6,13 @@ import { numericRendererSetting } from "../../core/rendererSettings";
 import { TrackFrame } from "../../core/TrackFrame";
 import { useWorkbenchStore } from "../../display/workbenchStore";
 import { buildCurveSampleHit, curveHitBelongsToTrack } from "./curveHitTestModel";
+import type { TrackObject } from "../../core/trackObject";
 import { buildCurveRenderModels, strokeDasharray } from "./curveRenderModel";
 import { useCurveWindowData } from "./useCurveWindowData";
 import { CurveHoverTooltip } from "./CurveHoverTooltip";
+import { curveUnitWarnings } from "../../core/depthInspectionModel";
+import { useUserPreferences } from "../../../preferences/preferencesStore";
+import { convertCurveReading } from "../../../preferences/userPreferences";
 
 type Props = {
   data: BoreholeWorkbench;
@@ -18,7 +22,10 @@ type Props = {
 
 export function CurveTrack({ data, track, context }: Props) {
   const { scale } = context;
-  const { hoveredObject, tooltipsEnabled, hiddenRuntimeCurves } = useWorkbenchStore();
+  const tooltipsEnabled = useWorkbenchStore((state) => state.tooltipsEnabled);
+  const hiddenRuntimeCurves = useWorkbenchStore((state) => state.hiddenRuntimeCurves);
+  const depthInspectionOpen = useWorkbenchStore((state) => state.depthInspectionOpen);
+  const preferences = useUserPreferences();
   const { configuredCurves, curves } = useCurveWindowData({
     data,
     track,
@@ -39,7 +46,14 @@ export function CurveTrack({ data, track, context }: Props) {
       }),
     [runtimeVisibleCurves, scale, track],
   );
-  const hit = curveHitBelongsToTrack(hoveredObject, runtimeVisibleCurves) ? hoveredObject : null;
+  // Only the track that owns the hovered sample re-renders on hover; the others select null and stay put.
+  const hit = useWorkbenchStore(
+    useCallback(
+      (state: { hoveredObject: TrackObject | null }) =>
+        curveHitBelongsToTrack(state.hoveredObject, runtimeVisibleCurves) ? state.hoveredObject : null,
+      [runtimeVisibleCurves],
+    ),
+  );
   const previewSamples = (hit?.relatedSamples ?? (hit ? [hit] : []))
     .filter((item) => runtimeVisibleConfiguredCurves.some((config) => config.curveKey === item.curve.key && config.tooltipEnabled !== false));
 
@@ -51,19 +65,28 @@ export function CurveTrack({ data, track, context }: Props) {
       className="curve-track"
       headerDetail={
         <div className="curve-header-stack">
-          {configuredCurves.map((curve) => (
+          {configuredCurves.map((curve) => {
+            // Scale ends and unit follow the density and hole-size preferences; the plot itself is unchanged.
+            const storedUnit = data.curves.find((item) => item.key === curve.curveKey)?.unit ?? curve.unit;
+            const min = convertCurveReading(curve.scale.min, storedUnit, preferences);
+            const max = convertCurveReading(curve.scale.max, storedUnit, preferences);
+            const stored = data.curves.find((item) => item.key === curve.curveKey);
+            const warnings = stored ? curveUnitWarnings(stored) : [];
+            return (
             <div key={curve.curveKey} className="curve-header-row">
-              <span className="curve-header-min">{formatScaleValue(curve.scale.min)}</span>
+              <span className="curve-header-min">{formatScaleValue(min.value)}</span>
               <span className="curve-header-line">
                 <i style={{ background: curve.color }} />
                 <b style={{ color: hiddenRuntimeCurves[curve.curveKey] ? "var(--gw-muted)" : curve.color }}>
                   {curve.label}
                 </b>
-                <small>{curve.unit}</small>
+                <small>{min.unit || curve.unit}</small>
+                {warnings.length > 0 && <small className="unit-warning" title={warnings.join("\n")} aria-label={warnings.join(" ")}>⚠</small>}
               </span>
-              <span className="curve-header-max">{formatScaleValue(curve.scale.max)}</span>
+              <span className="curve-header-max">{formatScaleValue(max.value)}</span>
             </div>
-          ))}
+            );
+          })}
         </div>
       }
       hitTest={({ depth }) => buildCurveSampleHit(runtimeVisibleCurves, scale, depth)}
@@ -83,7 +106,7 @@ export function CurveTrack({ data, track, context }: Props) {
           );
         })}
       </svg>
-      {tooltipsEnabled && !context.depthInspectionOpen && track.interaction?.tooltipEnabled !== false && hit && previewSamples.length > 0 && (
+      {tooltipsEnabled && !depthInspectionOpen && track.interaction?.tooltipEnabled !== false && hit && previewSamples.length > 0 && (
         <CurveHoverTooltip data={data} hit={hit} samples={previewSamples} />
       )}
     </TrackFrame>

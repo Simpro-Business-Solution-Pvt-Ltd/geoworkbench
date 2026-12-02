@@ -7,10 +7,10 @@ export type DepthTick = {
   major: boolean;
 };
 
-function formatDepth(depth: number, step: number): string {
+function formatDepth(depth: number, step: number, unitLabel: string): string {
   const safeStep = Math.abs(step) || 1;
   const decimals = safeStep < 1 ? Math.min(3, Math.ceil(-Math.log10(safeStep))) : safeStep < 10 ? 1 : 0;
-  return `${format(`.${decimals}f`)(depth)}m`;
+  return `${format(`.${decimals}f`)(depth)}${unitLabel}`;
 }
 
 export function generateDepthTicks(args: {
@@ -18,19 +18,27 @@ export function generateDepthTicks(args: {
   toDepth: number;
   targetPixelSpacing: number;
   pixelsPerMeter: number;
+  /** Display units per metre (3.28 for feet). Ticks fall on round numbers of the display unit. */
+  unitFactor?: number;
+  unitLabel?: string;
 }): DepthTick[] {
+  const factor = args.unitFactor ?? 1;
+  const unitLabel = args.unitLabel ?? "m";
+  // Rounded so 30.48 m reads as exactly 100 ft rather than 99.9999 ft and keeps its end tick.
+  const fromDisplay = Number((args.fromDepth * factor).toFixed(6));
+  const toDisplay = Number((args.toDepth * factor).toFixed(6));
   const span = Math.max(0.001, args.toDepth - args.fromDepth);
   const targetTickCount = Math.max(2, Math.ceil((span * Math.max(0.001, args.pixelsPerMeter)) / args.targetPixelSpacing));
-  const minorStep = Math.abs(tickStep(args.fromDepth, args.toDepth, targetTickCount)) || 1;
+  const minorStep = Math.abs(tickStep(fromDisplay, toDisplay, targetTickCount)) || 1;
   const majorStep = minorStep * 5;
   const ticks: DepthTick[] = [];
 
-  for (const depth of ticksForRange(args.fromDepth, args.toDepth, targetTickCount)) {
-    const roundedDepth = Number(depth.toFixed(4));
-    const major = Math.abs((roundedDepth / majorStep) - Math.round(roundedDepth / majorStep)) < 0.0001;
+  for (const displayDepth of ticksForRange(fromDisplay, toDisplay, targetTickCount)) {
+    const roundedDisplay = Number(displayDepth.toFixed(4));
+    const major = Math.abs((roundedDisplay / majorStep) - Math.round(roundedDisplay / majorStep)) < 0.0001;
     ticks.push({
-      depth: roundedDepth,
-      label: formatDepth(roundedDepth, minorStep),
+      depth: factor === 1 ? roundedDisplay : roundedDisplay / factor,
+      label: formatDepth(roundedDisplay, minorStep, unitLabel),
       major,
     });
     if (ticks.length > span * 10 + 1000) break;

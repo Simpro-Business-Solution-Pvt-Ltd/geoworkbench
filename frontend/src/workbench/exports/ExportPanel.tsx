@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 
-import { exportDownloadUrl } from "../../api/client";
+import { ExportDownloadButton } from "./ExportDownloadButton";
+import { useCan } from "../../auth/permissionsStore";
 import type { BoreholeWorkbench, ExportJob, ExportReadiness } from "../../api/types";
 
 type Props = {
@@ -21,7 +22,7 @@ const EXPORT_FORMATS = [
   { value: "minex_demo", label: "Minex-compatible Excel" },
 ];
 
-export function ExportPanel({ data, readiness, jobs, creating, onCreate }: Props) {
+export function ExportPanel({ data, readiness, jobs, creating, approving, onCreate, onApprove }: Props) {
   const [format, setFormat] = useState("corrected_lithology_xlsx");
   const [stage, setStage] = useState("central_corrected");
   const [fromDepth, setFromDepth] = useState("0");
@@ -38,6 +39,9 @@ export function ExportPanel({ data, readiness, jobs, creating, onCreate }: Props
   const selectedCurveKeys = useMemo(() => data.curves.map((curve) => curve.key), [data.curves]);
   const exportType = format === "minex_demo" ? "corrected_lithology_xlsx" : format;
   const hasBlockingReadinessIssue = readiness?.checks.some((check) => check.status === "fail") ?? false;
+  const canExport = useCan("export.manage");
+  const approved = data.workflow_status === "approved_for_export";
+  const finalStageBlocked = stage === "approved_final" && !approved;
   const readinessTone = readiness?.ready ? "ready" : hasBlockingReadinessIssue ? "blocked" : "warning";
   const toggleSection = (key: keyof typeof sections) =>
     setSections((current) => ({ ...current, [key]: !current[key] }));
@@ -108,15 +112,21 @@ export function ExportPanel({ data, readiness, jobs, creating, onCreate }: Props
         ))}
       </div>
 
-      <div className="export-actions">
+      {finalStageBlocked && (
+        <p className="export-message warning">Approved final needs an approved borehole. Approve it first or choose a draft stage.</p>
+      )}
+      {canExport && <div className="export-actions">
+        <button type="button" disabled={approving || approved || hasBlockingReadinessIssue} onClick={onApprove}>
+          {approving ? "Approving..." : approved ? "Approved" : "Approve for export"}
+        </button>
         <button
           type="button"
-          disabled={creating}
+          disabled={creating || finalStageBlocked}
           onClick={() => onCreate(exportType)}
         >
           {creating ? "Generating..." : "Generate configured export"}
         </button>
-      </div>
+      </div>}
 
       <div className="arrival-list">
         {jobs?.map((job) => (
@@ -124,9 +134,7 @@ export function ExportPanel({ data, readiness, jobs, creating, onCreate }: Props
             <strong>{job.export_type.replaceAll("_", " ")}</strong>
             <span>{job.status}</span>
             <small>{job.file_name}</small>
-            <a className="download-link" href={exportDownloadUrl(job.id)}>
-              Download
-            </a>
+            <ExportDownloadButton jobId={job.id} fileName={job.file_name} />
           </div>
         ))}
       </div>

@@ -4,6 +4,7 @@ import type { MobileFieldSubmissionCreate } from "../api/types";
 import {
   FIELD_OUTBOX_KEY,
   isConnectionError,
+  isRetryableError,
   isQuotaExceededError,
   newClientSubmissionId,
   newOutboxItem,
@@ -69,6 +70,18 @@ describe("field outbox", () => {
     expect(isConnectionError(new Error("anything"), false)).toBe(true);
     expect(isConnectionError(new TypeError("Failed to fetch"), true)).toBe(true);
     expect(isConnectionError(new Error("422 Unprocessable"), true)).toBe(false);
+  });
+
+  it("keeps intervals for retry when the server is down, but not when the data is rejected", () => {
+    const withStatus = (status: number) => Object.assign(new Error(""), { status });
+    expect(isRetryableError(new TypeError("Failed to fetch"), true)).toBe(true);
+    expect(isRetryableError(withStatus(500), true)).toBe(true);
+    expect(isRetryableError(withStatus(502), true)).toBe(true);
+    expect(isRetryableError(withStatus(503), true)).toBe(true);
+    expect(isRetryableError(withStatus(429), true)).toBe(true);
+    expect(isRetryableError(withStatus(422), true)).toBe(false);
+    expect(isRetryableError(withStatus(403), true)).toBe(false);
+    expect(isRetryableError(withStatus(400), true)).toBe(false);
   });
 
   it("stamps every queued item with a stable client id and device capture metadata", () => {

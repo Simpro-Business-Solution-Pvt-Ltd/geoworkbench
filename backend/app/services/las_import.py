@@ -2,11 +2,12 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.db.models import Borehole, Curve, CurveSample, SourceImport
-from app.services.curve_dictionary import curve_presentation, normalize_curve_key
+from app.services.curve_dictionary import curve_definition_for, curve_presentation, normalize_curve_key
+from app.services.curve_units import depth_unit_factor, plausibility_warnings, resolve_curve_unit
 from app.services.data_stage import RAW_IMPORTED, merge_stage_metadata
 
 
@@ -43,6 +44,7 @@ def parse_las_file(path: Path) -> dict:
     section = ""
     curve_defs: list[LasCurveDef] = []
     well: dict[str, str | float] = {}
+    well_units: dict[str, str] = {}
     rows: list[list[float | None]] = []
     null_value = -99999.0
 
@@ -59,6 +61,7 @@ def parse_las_file(path: Path) -> dict:
                 continue
             mnemonic, unit, value, description = parsed
             key = mnemonic.upper()
+            well_units[key] = unit
             numeric_value = _to_float(value)
             if key == "NULL" and numeric_value is None:
                 numeric_value = _to_float(unit)
@@ -105,6 +108,15 @@ def parse_las_file(path: Path) -> dict:
             depth_index = index
             break
 
+    # Depths are always stored in metres. A file indexed in feet is converted here; before this,
+    # 100 ft was stored as 100 m.
+    depth_source_unit = curve_defs[depth_index].unit or str(well_units.get("STRT", ""))
+    depth_factor, warnings = depth_unit_factor(depth_source_unit)
+    if depth_factor != 1.0:
+        for row in clean_rows:
+            if row[depth_index] is not None:
+                row[depth_index] = row[depth_index] * depth_factor
+
     depth_values = [row[depth_index] for row in clean_rows if row[depth_index] is not None]
     data_curves = []
     used_keys: dict[str, int] = {}
@@ -114,12 +126,22 @@ def parse_las_file(path: Path) -> dict:
         base_key = normalize_curve_key(curve_def.mnemonic, curve_def.description)
         used_keys[base_key] = used_keys.get(base_key, 0) + 1
         key = base_key if used_keys[base_key] == 1 else f"{base_key}_{curve_def.mnemonic.lower()}"
+        definition = curve_definition_for(curve_def.mnemonic, curve_def.description)
+        family = definition.key if definition is not None else None
+        resolution = resolve_curve_unit(family, curve_def.unit, definition.unit if definition is not None else "")
+        if resolution.factor != 1.0:
+            for row in clean_rows:
+                if row[index] is not None:
+                    row[index] = row[index] * resolution.factor
         values = [
             row[index]
             for row in clean_rows
             if row[depth_index] is not None and row[index] is not None
         ]
-        label, unit, color, dictionary = curve_presentation(curve_def.mnemonic, curve_def.unit, curve_def.description)
+        label, _unit, color, dictionary = curve_presentation(curve_def.mnemonic, curve_def.unit, curve_def.description)
+        unit = resolution.unit
+        curve_warnings = [*resolution.warnings, *plausibility_warnings(family, unit, values)]
+        warnings.extend(f"{curve_def.mnemonic}: {message}" for message in curve_warnings)
         data_curves.append(
             {
                 "index": index,
@@ -127,6 +149,9 @@ def parse_las_file(path: Path) -> dict:
                 "key": key,
                 "label": label,
                 "unit": unit,
+                "source_unit": resolution.source_unit,
+                "unit_factor": resolution.factor,
+                "unit_warnings": curve_warnings,
                 "color": color,
                 "description": curve_def.description,
                 "dictionary": dictionary,
@@ -142,6 +167,8 @@ def parse_las_file(path: Path) -> dict:
         "well": well,
         "null_value": null_value,
         "depth_index": depth_index,
+        "depth_unit": {"source": depth_source_unit, "stored": "m", "factor": depth_factor},
+        "warnings": warnings,
         "rows": clean_rows,
         "curve_defs": curve_defs,
         "curves": data_curves,
@@ -161,8 +188,13 @@ def profile_las_file(path: Path) -> dict:
         "file": parsed["file"],
         "well": parsed["well"],
         "summary": parsed["summary"],
+        "depth_unit": parsed["depth_unit"],
+        "warnings": parsed["warnings"],
         "curves": [
-            {key: curve[key] for key in ["mnemonic", "key", "label", "unit", "sample_count", "min", "max"]}
+            {
+                key: curve[key]
+                for key in ["mnemonic", "key", "label", "unit", "source_unit", "unit_warnings", "sample_count", "min", "max"]
+            }
             for curve in parsed["curves"]
         ],
     }
@@ -181,6 +213,27 @@ def _replacement_keys(imported_keys: set[str]) -> set[str]:
     return keys
 
 
+def insert_curve_samples(db: Session, rows: list[tuple[int, float, float]]) -> None:
+    """Insert (curve_id, depth, value) rows as fast as the database allows.
+
+    PostgreSQL uses COPY, about 10x faster than executemany for the hundreds of thousands of samples
+    in a composite LAS file. Other databases (SQLite in tests) use a bulk insert.
+    """
+    if not rows:
+        return
+    connection = db.connection()
+    if connection.dialect.name == "postgresql":
+        raw = connection.connection.driver_connection
+        with raw.cursor() as cursor:
+            with cursor.copy("COPY curve_samples (curve_id, depth, value) FROM STDIN") as copy:
+                for row in rows:
+                    copy.write_row(row)
+        return
+    db.bulk_insert_mappings(
+        CurveSample, [{"curve_id": curve_id, "depth": depth, "value": value} for curve_id, depth, value in rows]
+    )
+
+
 def import_las_curves(
     db: Session,
     borehole: Borehole,
@@ -193,11 +246,14 @@ def import_las_curves(
     imported_keys = _replacement_keys({curve["key"] for curve in parsed["curves"] if curve["sample_count"] > 0})
 
     if replace_existing:
-        for curve in list(borehole.curves):
-            if curve.key in imported_keys:
-                borehole.curves.remove(curve)
-                db.delete(curve)
-        db.flush()
+        replaced_ids = [curve.id for curve in borehole.curves if curve.key in imported_keys]
+        if replaced_ids:
+            # Plain SQL deletes: removing curves through the ORM cascade loaded and deleted every
+            # sample one by one, which made re-merging a large LAS take about a minute.
+            db.flush()
+            db.execute(delete(CurveSample).where(CurveSample.curve_id.in_(replaced_ids)))
+            db.execute(delete(Curve).where(Curve.id.in_(replaced_ids)))
+            db.expire(borehole, ["curves"])
     existing_keys = {curve.key for curve in borehole.curves}
 
     created = []
@@ -220,6 +276,12 @@ def import_las_curves(
                     **curve_info["dictionary"],
                     "source_sample_count": curve_info["sample_count"],
                     "source_file": las_path.name,
+                    "source_unit": curve_info["source_unit"],
+                    "unit_conversion_factor": curve_info["unit_factor"],
+                    "depth_source_unit": parsed["depth_unit"]["source"],
+                    "depth_conversion_factor": parsed["depth_unit"]["factor"],
+                    "unit_warnings": curve_info["unit_warnings"],
+                    "unit_normalised": True,
                 },
                 RAW_IMPORTED,
                 source_type="las",
@@ -229,21 +291,12 @@ def import_las_curves(
         borehole.curves.append(curve)
         db.add(curve)
         db.flush()
-        sample_rows = []
-        for row in parsed["rows"]:
-            depth = row[depth_index]
-            value = row[curve_info["index"]]
-            if depth is None or value is None:
-                continue
-            sample_rows.append(
-                {
-                    "curve_id": curve.id,
-                    "depth": round(depth, 4),
-                    "value": round(value, 6),
-                }
-            )
-        if sample_rows:
-            db.bulk_insert_mappings(CurveSample, sample_rows)
+        sample_rows = [
+            (curve.id, round(row[depth_index], 4), round(row[curve_info["index"]], 6))
+            for row in parsed["rows"]
+            if row[depth_index] is not None and row[curve_info["index"]] is not None
+        ]
+        insert_curve_samples(db, sample_rows)
         created.append(
             {
                 "key": curve.key,
@@ -254,6 +307,8 @@ def import_las_curves(
                 "mnemonic": curve_info["mnemonic"],
                 "min": curve_info["min"],
                 "max": curve_info["max"],
+                "source_unit": curve_info["source_unit"],
+                "unit_warnings": curve_info["unit_warnings"],
             }
         )
 
@@ -267,6 +322,8 @@ def import_las_curves(
             "to": parsed["summary"]["max_depth"],
         },
         "curves": created,
+        "depth_unit": parsed["depth_unit"],
+        "warnings": parsed["warnings"],
         "storage": {"source_samples_preserved": True},
         "replace_existing": replace_existing,
     }
@@ -279,6 +336,10 @@ def import_las_curves(
         )
     )
     borehole.workflow_status = "imported_with_las_merge"
+    # A borehole created without a total depth takes it from the log, so it is not shown as 0 m deep.
+    max_depth = parsed["summary"]["max_depth"]
+    if max_depth is not None and not borehole.total_depth:
+        borehole.total_depth = round(max_depth, 2)
     db.add(borehole)
     db.commit()
     return summary

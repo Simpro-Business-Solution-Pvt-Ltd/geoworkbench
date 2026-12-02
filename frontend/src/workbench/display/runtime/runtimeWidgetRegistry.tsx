@@ -57,7 +57,7 @@ const RUNTIME_WIDGET_DEFINITIONS: RuntimeWidgetDefinition[] = [
   {
     type: "validationPanel",
     label: "Validation",
-    render: ({ props }) => <ValidationWidget {...props} />,
+    render: ({ widget, props }) => <ValidationWidget {...props} title={widget.title} />,
   },
   {
     type: "interpretationQueue",

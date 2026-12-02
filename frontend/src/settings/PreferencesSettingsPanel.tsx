@@ -63,12 +63,10 @@ export function PreferencesSettingsPanel({ preferences, busy, onSave }: Props) {
               </select>
             </label>
             <label>
-              Length unit
+              Hole size unit (caliper)
               <select value={draft.lengthUnit} onChange={(event) => patch({ lengthUnit: event.target.value as UserPreferences["lengthUnit"] })}>
-                <option value="m">Meter</option>
-                <option value="cm">Centimeter</option>
                 <option value="mm">Millimeter</option>
-                <option value="ft">Feet</option>
+                <option value="cm">Centimeter</option>
                 <option value="in">Inch</option>
               </select>
             </label>
@@ -76,7 +74,7 @@ export function PreferencesSettingsPanel({ preferences, busy, onSave }: Props) {
           <section className="quality-card">
             <div className="quality-card-header">
               <strong>Special Units</strong>
-              <span>Curves keep source units</span>
+              <span>Applied to curve readings</span>
             </div>
             <label>
               Coordinate unit

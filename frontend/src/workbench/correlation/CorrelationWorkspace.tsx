@@ -1,3 +1,5 @@
+import { useUserPreferences } from "../../preferences/preferencesStore";
+import { formatDepthFixed, formatDepthRange, toDisplayDepth } from "../../preferences/userPreferences";
 import {
   Fragment,
   useEffect,
@@ -10,7 +12,7 @@ import {
 } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { createCorrelationObservation, getCorrelationAiSummary, getWorkbench, listCorrelationObservations } from "../../api/client";
+import { createCorrelationObservation, getCorrelationAiSummary, getWorkbenchOverview, listCorrelationObservations } from "../../api/client";
 import {
   MIN_DRAG_PIXELS,
   MIN_ZOOM,
@@ -50,6 +52,7 @@ type Props = {
 
 type AlignMode = CorrelationAlignMode;
 export function CorrelationWorkspace({ boreholes, initialIds, onOpenWorkbench }: Props) {
+  const preferences = useUserPreferences();
   const receivedIds = useMemo(
     () => boreholes.filter((item) => item.project_code !== "DEMO-COAL-BLOCK").map((item) => item.id),
     [boreholes],
@@ -76,15 +79,20 @@ export function CorrelationWorkspace({ boreholes, initialIds, onOpenWorkbench }:
   const queryClient = useQueryClient();
   const queries = useQueries({
     queries: selectedIds.map((id) => ({
-      queryKey: queryKeys.workbench(id),
-      queryFn: () => getWorkbench(id),
+      // Overview payload (400 samples per curve): Correlation only draws a thinned gamma curve, and the
+      // full workbench payload made selecting many boreholes slow (about 30 MB, 20 s).
+      queryKey: [...queryKeys.workbench(id), "overview"],
+      queryFn: () => getWorkbenchOverview(id),
       enabled: selectedIds.length > 0,
     })),
   });
+  const loadingCount = queries.filter((query) => query.isLoading).length;
   const loaded = queries
     .map((query) => query.data)
     .filter((item): item is BoreholeWorkbench => Boolean(item));
   const domain = useMemo(() => correlationDomain(loaded, alignMode), [loaded, alignMode]);
+  // Gamma is drawn normalised per borehole, so API and CPS logs only compare by shape. Say so when they mix.
+  const gammaUnits = [...new Set(loaded.map((item) => item.curves.find(isGammaCurve)?.unit?.trim()).filter(Boolean))];
 
   // The first column's log area is the reference for depth <-> screen position.
   const logRect = () => columnsRef.current?.querySelector(".correlation-log")?.getBoundingClientRect() ?? null;
@@ -291,6 +299,11 @@ export function CorrelationWorkspace({ boreholes, initialIds, onOpenWorkbench }:
         <div>
           <h1>Correlation Display</h1>
           <p>Compare selected boreholes by lithology, seam markers, and normalized Natural Gamma response.</p>
+          {loadingCount > 0 && (
+            <p className="correlation-loading" role="status">
+              Loading {selectedIds.length - loadingCount} of {selectedIds.length} boreholes…
+            </p>
+          )}
         </div>
         <div className="correlation-toolbar-actions">
           <div className="correlation-zoom-controls" aria-label="Zoom">
@@ -341,13 +354,18 @@ export function CorrelationWorkspace({ boreholes, initialIds, onOpenWorkbench }:
 
       <div className="correlation-help-strip">
         <span>
-          <b>Depth</b> aligns each borehole from collar depth 0m.
+          <b>Depth</b> aligns each borehole from collar depth 0 {preferences.depthUnit}.
         </span>
         <span>
           <b>RL</b> aligns by elevation datum: collar RL minus downhole depth.
         </span>
         <span>
           <i className="gamma-swatch" /> Red curve is normalized Natural Gamma for visual comparison.
+          {gammaUnits.length > 1 && (
+            <b className="unit-warning" title="Calibrated API logs and raw count (CPS) logs cannot be converted into each other.">
+              {" "}⚠ Gamma units differ ({gammaUnits.join(", ")}): compare curve shape only, not values.
+            </b>
+          )}
         </span>
         <span>
           <b>Evidence</b> {stats.boreholes} boreholes · {stats.commonSeams} common seam groups · {stats.gammaCoverage}
@@ -454,8 +472,7 @@ export function CorrelationWorkspace({ boreholes, initialIds, onOpenWorkbench }:
           <div className="correlation-axis-body">
             {axisTicks(domain.min, domain.max, zoom).map((tick) => (
             <span key={tick} style={{ top: `${axisTickPercent(tick, domain)}%` }}>
-                {tick.toFixed(0)}
-                {alignMode === "rl" ? " RL" : "m"}
+                {alignMode === "rl" ? `${tick.toFixed(0)} RL` : `${toDisplayDepth(tick, preferences).toFixed(0)} ${preferences.depthUnit}`}
               </span>
             ))}
           </div>
@@ -797,6 +814,8 @@ function CorrelationColumn({
   focusSeamName: string;
   onOpenWorkbench: (id: number, focusDepth?: number | null) => void;
 }) {
+  const preferences = useUserPreferences();
+  const unit = preferences.depthUnit;
   const meta = metadataFor(data);
   const gamma = data.curves.find(isGammaCurve);
   const gammaPath = gamma ? curvePath(gamma, data, domain, alignMode, meta) : "";
@@ -807,9 +826,9 @@ function CorrelationColumn({
       <header>
         <strong>{data.code}</strong>
         <span>
-          {rlLabel(meta)} · {seams.length} seams · {seamThickness.toFixed(1)}m coal
+          {rlLabel(meta)} · {seams.length} seams · {toDisplayDepth(seamThickness, preferences).toFixed(1)} {unit} coal
         </span>
-        <small>0-{data.total_depth.toFixed(0)}m TD</small>
+        <small>0-{toDisplayDepth(data.total_depth, preferences).toFixed(0)} {unit} TD</small>
         <button type="button" onClick={() => onOpenWorkbench(data.id)}>
           Open
         </button>
@@ -827,7 +846,7 @@ function CorrelationColumn({
                   height: `${intervalHeight(interval, data, domain, alignMode, meta, zoom)}%`,
                   backgroundColor: interval.display_color ?? pattern.color,
                 }}
-                title={`${interval.from_depth}-${interval.to_depth}m ${interval.lithology_label}`}
+                title={`${formatDepthRange(interval.from_depth, interval.to_depth, preferences)} ${interval.lithology_label}`}
               />
             );
           })}
@@ -837,7 +856,7 @@ function CorrelationColumn({
         </svg>
         <div className="correlation-curve-label">
           <i />
-          Gamma
+          Gamma{gamma?.unit ? ` · ${gamma.unit}` : ""}
         </div>
         <div className="correlation-markers">
           {seams.map((seam) => {
@@ -848,7 +867,7 @@ function CorrelationColumn({
                 key={`${seam.key}-${seam.from_depth}`}
                 className={focused ? "focus" : "context"}
                 style={{ top: `${y}%` }}
-                title={`${seam.name}: ${seam.from_depth}-${seam.to_depth} m (${(seam.to_depth - seam.from_depth).toFixed(2)} m)`}
+                title={`${seam.name}: ${formatDepthRange(seam.from_depth, seam.to_depth, preferences)} (${formatDepthFixed(seam.to_depth - seam.from_depth, preferences)})`}
               >
                 {focused && <b>{seam.name}</b>}
               </span>
@@ -860,7 +879,7 @@ function CorrelationColumn({
             </span>
           )}
         </div>
-        <span className="correlation-depth-bottom">{data.total_depth.toFixed(0)}m TD</span>
+        <span className="correlation-depth-bottom">{toDisplayDepth(data.total_depth, preferences).toFixed(0)} {unit} TD</span>
       </div>
     </article>
   );

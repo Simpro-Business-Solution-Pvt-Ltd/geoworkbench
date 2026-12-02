@@ -71,7 +71,9 @@ def test_field_submission_with_ai_suggestions_replaces_validation_issues(fk_clie
     first = _submit(client, headers, borehole_id, 1, 0, 1, "COAL")
     assert first.status_code == 200, first.text
 
-    generated = client.post(f"/api/ai/boreholes/{borehole_id}/suggestions/generate")
+    # Generating AI suggestions needs the "AI review" permission, which a site geologist lacks.
+    reviewer = _login(client, "geologist", "geologist123")
+    generated = client.post(f"/api/ai/boreholes/{borehole_id}/suggestions/generate", headers=reviewer)
     assert generated.status_code == 200, generated.text
     suggestions = generated.json()
     assert any(item.get("validation_issue_id") for item in suggestions), (
@@ -105,6 +107,6 @@ def test_field_submission_with_ai_suggestions_replaces_validation_issues(fk_clie
         assert suggestion.validation_issue_id is None or suggestion.validation_issue_id in current_issue_ids
     assert not (old_issue_ids & current_issue_ids), "validation issues were replaced"
 
-    approved = client.post(f"/api/boreholes/{borehole_id}/approve-export", headers=headers)
+    approved = client.post(f"/api/boreholes/{borehole_id}/approve-export", headers=reviewer)
     assert approved.status_code == 200, approved.text
     assert "workflow_status" in approved.json()

@@ -73,12 +73,15 @@ export type AuthToken = {
   token: string;
   user: User;
   expires_at: string;
+  /** Access Matrix permission keys of the user. */
+  permissions?: string[];
 };
 
 export type AuthSession = {
   user: User;
   expires_at: string;
   client_type: string;
+  permissions?: string[];
 };
 
 export type DiagnosticsHealth = {

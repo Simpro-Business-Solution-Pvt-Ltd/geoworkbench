@@ -5,7 +5,9 @@ import { useQueries } from "@tanstack/react-query";
 import { getCurveSampleWindow } from "../../../api/client";
 import type { BoreholeWorkbench } from "../../../api/types";
 import { curveWindowQueryKey } from "../../tracks/curve/curveWindowData";
-import { formatReading, intervalAtDepth, readingAtDepth } from "../../core/depthInspectionModel";
+import { curveUnitWarnings, formatReading, intervalAtDepth, readingAtDepth } from "../../core/depthInspectionModel";
+import { useUserPreferences } from "../../../preferences/preferencesStore";
+import { convertCurveReading, curveDisplayUnit, formatDepthFixed, formatDepthRange, toDisplayDepth } from "../../../preferences/userPreferences";
 
 type Props = {
   data: BoreholeWorkbench;
@@ -19,6 +21,7 @@ export function DepthInspection({ data, depth, anchor, onClose }: Props) {
   const close = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const [position, setPosition] = useState({ left: 12, top: 12 });
+  const preferences = useUserPreferences();
   const interval = intervalAtDepth(data.lithology_intervals, depth);
   const queries = useQueries({
     queries: data.curves.map((curve) => ({
@@ -80,30 +83,35 @@ export function DepthInspection({ data, depth, anchor, onClose }: Props) {
   return createPortal(
     <section ref={panel} className="depth-inspection" role="dialog" aria-modal="false" aria-labelledby={titleId} style={position}>
       <header className="depth-inspection-header">
-        <div><small>{data.code}</small><h3 id={titleId}>Depth cross-section <span>{depth.toFixed(3)} m</span></h3></div>
+        <div><small>{data.code}</small><h3 id={titleId}>Depth cross-section <span>{formatDepthFixed(depth, preferences, 3)}</span></h3></div>
         <button ref={close} type="button" aria-label="Close depth cross-section" onClick={onClose}>×</button>
       </header>
       <div className="depth-inspection-body">
         {interval ? (
           <div className="depth-inspection-interval">
             <i style={{ background: interval.display_color ?? "#80909b" }} />
-            <div><strong>{interval.lithology_label}</strong><span>{interval.from_depth}–{interval.to_depth} m · {interval.lithology_code || "No code"}{interval.seam_name ? ` · Seam ${interval.seam_name}` : ""}</span></div>
+            <div><strong>{interval.lithology_label}</strong><span>{formatDepthRange(interval.from_depth, interval.to_depth, preferences)} · {interval.lithology_code || "No code"}{interval.seam_name ? ` · Seam ${interval.seam_name}` : ""}</span></div>
           </div>
         ) : <p className="depth-inspection-empty">No lithology interval at this depth.</p>}
         <p className="depth-inspection-help">Nearest measured samples. Sample depth and offset are shown; values are not interpolated.</p>
         {data.curves.length ? (
           <table className="depth-inspection-table">
             <caption>All {data.curves.length} available curves</caption>
-            <thead><tr><th>Curve</th><th>Value</th><th>Unit</th><th>Sample m</th></tr></thead>
+            <thead><tr><th>Curve</th><th>Value</th><th>Unit</th><th>Sample {preferences.depthUnit}</th></tr></thead>
             <tbody>{data.curves.map((curve, index) => {
               const query = queries[index];
               const reading = query.data ? readingAtDepth(query.data.samples, depth) : null;
+              const shown = reading ? convertCurveReading(reading.sample.value, curve.unit, preferences) : null;
+              const warnings = curveUnitWarnings(curve);
               return <tr key={curve.key}>
                 <th scope="row"><span>{curve.label}</span><small>{curve.key} · {curve.source_type}</small></th>
                 {query.isError ? <td colSpan={3}>Could not load</td> : !query.data ? <td colSpan={3}>Loading…</td> : !reading ? <td colSpan={3}>No sample coverage</td> : <>
-                  <td title={String(reading.sample.value)}>{formatReading(reading.sample.value)}</td>
-                  <td>{curve.unit || "—"}</td>
-                  <td>{reading.sample.depth.toFixed(3)}<small>Δ {reading.distance.toFixed(3)}</small></td>
+                  <td title={`Stored: ${reading.sample.value} ${curve.unit ?? ""}`}>{formatReading(shown?.value ?? reading.sample.value)}</td>
+                  <td>
+                    {curveDisplayUnit(curve.unit, preferences) || "—"}
+                    {warnings.length > 0 && <span className="unit-warning" title={warnings.join("\n")} aria-label={warnings.join(" ")}> ⚠</span>}
+                  </td>
+                  <td>{toDisplayDepth(reading.sample.depth, preferences).toFixed(3)}<small>Δ {toDisplayDepth(reading.distance, preferences).toFixed(3)}</small></td>
                 </>}
               </tr>;
             })}</tbody>

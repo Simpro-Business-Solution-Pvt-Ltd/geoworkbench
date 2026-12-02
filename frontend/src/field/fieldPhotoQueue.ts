@@ -20,6 +20,9 @@ export type PhotoQueueItem = {
   queuedAt: string;
   state: "waiting" | "rejected";
   lastError?: string;
+  /** Optional depth range entered for the photo; sent with the upload so it becomes a mapped core image. */
+  fromDepth?: number | null;
+  toDepth?: number | null;
   file: Blob;
 };
 
@@ -98,6 +101,8 @@ export async function queuePhoto(input: {
   boreholeCode: string | null;
   file: File;
   now?: Date;
+  fromDepth?: number | null;
+  toDepth?: number | null;
 }): Promise<PhotoQueueItem> {
   const now = input.now ?? new Date();
   const metadata = capturePhotoMetadata(input.file, now);
@@ -111,6 +116,8 @@ export async function queuePhoto(input: {
     capturedAtTz: metadata.capturedAtTz,
     queuedAt: now.toISOString(),
     state: "waiting",
+    fromDepth: input.fromDepth ?? null,
+    toDepth: input.toDepth ?? null,
     file: input.file,
   };
   await withStore("readwrite", (store) => store.put(item));

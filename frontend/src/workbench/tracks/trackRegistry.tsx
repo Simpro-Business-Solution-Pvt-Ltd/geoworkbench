@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 
 import type { BoreholeWorkbench, DisplayTrack } from "../../api/types";
 import type { LogTrackContext } from "../core/logTrackContext";
@@ -75,7 +75,11 @@ export function getTrackDefinition(type: string) {
 export function renderRegisteredTrack(data: BoreholeWorkbench, track: DisplayTrack, context: LogTrackContext) {
   const definition = getTrackDefinition(track.type);
   if (definition) {
-    return <TrackRegistryBoundary key={track.id}>{definition.render({ data, track, context })}</TrackRegistryBoundary>;
+    return (
+      <TrackRegistryBoundary key={track.id}>
+        <RegisteredTrack definition={definition} data={data} track={track} context={context} />
+      </TrackRegistryBoundary>
+    );
   }
   return (
     <div key={track.id} className="track track-unknown" style={{ width: context.widthForTrack(track) }}>
@@ -86,6 +90,17 @@ export function renderRegisteredTrack(data: BoreholeWorkbench, track: DisplayTra
     </div>
   );
 }
+
+// Tracks re-render only when their data, configuration or the shared log context change, not when the
+// log widget re-renders for a crosshair move or a depth card.
+const RegisteredTrack = memo(function RegisteredTrack({
+  definition,
+  data,
+  track,
+  context,
+}: TrackRenderArgs & { definition: TrackDefinition }) {
+  return <>{definition.render({ data, track, context })}</>;
+});
 
 function TrackRegistryBoundary({ children }: { children: ReactNode }) {
   return <>{children}</>;

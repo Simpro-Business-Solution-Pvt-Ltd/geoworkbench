@@ -295,9 +295,15 @@ def export_api_client(tmp_path: Path):
         with sessions() as db:
             yield db
 
+    from types import SimpleNamespace
+
+    from app.domains.auth.router import current_user
+
     app = FastAPI()
     app.include_router(router, prefix="/api/exports")
     app.dependency_overrides[get_db] = database
+    # Export template routes require the "Export data" permission; act as a system admin.
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=1, role="system_admin")
     with TestClient(app, raise_server_exceptions=False) as client:
         yield client
     engine.dispose()

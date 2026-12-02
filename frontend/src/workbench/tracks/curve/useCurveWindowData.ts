@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { keepPreviousData, useQueries } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, type UseQueryResult } from "@tanstack/react-query";
 
 import { getCurveSampleWindow } from "../../../api/client";
 import type { BoreholeWorkbench, CurveSampleWindow, DisplayTrack } from "../../../api/types";
@@ -11,6 +11,8 @@ import {
   resolveConfiguredCurves,
   shouldUseWindowedCurveSamples,
 } from "./curveWindowData";
+
+const DEFAULT_MAX_WINDOW_SAMPLES = 4000;
 
 type UseCurveWindowDataArgs = {
   data: BoreholeWorkbench;
@@ -24,7 +26,10 @@ export function useCurveWindowData({ data, track, visibleDepthSpan }: UseCurveWi
     [track.curves],
   );
   const useWindowedSamples = shouldUseWindowedCurveSamples(track);
-  const maxSamples = numericRendererSetting(track, "maxWindowSamples", null);
+  // A log track is at most a few thousand pixels tall, so fetching every sample (80k+ for a full log, ~2.5 MB
+  // per curve) only slowed loading. The server keeps each bucket minimum and maximum, so peaks survive.
+  // Zooming in narrows the window and returns full resolution again.
+  const maxSamples = numericRendererSetting(track, "maxWindowSamples", DEFAULT_MAX_WINDOW_SAMPLES);
   const identities = useMemo(
     () =>
       configuredCurves.map((curve) =>
@@ -50,21 +55,30 @@ export function useCurveWindowData({ data, track, visibleDepthSpan }: UseCurveWi
       placeholderData: keepPreviousData,
       staleTime: 5_000,
     })),
+    combine: combineCurveWindows,
   });
-  const windowsByCurveKey = useMemo(() => {
-    const map = new Map<string, CurveSampleWindow>();
-    for (const query of queries) {
-      if (query.data) {
-        map.set(query.data.key, query.data);
-      }
-    }
-    return map;
-  }, [queries]);
+  const windowsByCurveKey = useMemo(() => new Map(Object.entries(queries.windows)), [queries.windows]);
+
+  // Memoised so the render model (polyline building over every sample) is not redone on unrelated re-renders.
+  const curves = useMemo(
+    () => resolveConfiguredCurves(data.curves, configuredCurves, windowsByCurveKey),
+    [configuredCurves, data.curves, windowsByCurveKey],
+  );
 
   return {
     configuredCurves,
-    curves: resolveConfiguredCurves(data.curves, configuredCurves, windowsByCurveKey),
-    isFetching: queries.some((query) => query.isFetching),
+    curves,
+    isFetching: queries.isFetching,
     useWindowedSamples,
   };
+}
+
+// A module-level combine lets react-query keep the same result object until a window actually changes,
+// so the curves and their render models are not rebuilt on every render.
+function combineCurveWindows(results: UseQueryResult<CurveSampleWindow>[]) {
+  const windows: Record<string, CurveSampleWindow> = {};
+  for (const result of results) {
+    if (result.data) windows[result.data.key] = result.data;
+  }
+  return { windows, isFetching: results.some((result) => result.isFetching) };
 }

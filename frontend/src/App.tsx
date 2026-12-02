@@ -13,7 +13,7 @@ import {
   Upload,
 } from "lucide-react";
 import type { FormEvent } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   approveBoreholeForExport,
@@ -45,6 +45,7 @@ import {
   listExportJobs,
   listExportProfiles,
   listImportProfiles,
+  listSourceFiles,
   listUsers,
   processSourceFile,
   resetQualitySettings,
@@ -76,6 +77,8 @@ import type {
   AuthSession,
   BoreholeCreate,
   BoreholeListItem,
+  BoreholeWorkbench,
+  CoreImage,
   DisplayLayout,
   ExportProfile,
   LithologyInterval,
@@ -101,6 +104,8 @@ import {
   normalizeUserPreferences,
   type UserPreferences,
 } from "./preferences/userPreferences";
+import { usePreferencesStore } from "./preferences/preferencesStore";
+import { useCan, usePermissionsStore } from "./auth/permissionsStore";
 import { PreferencesSettingsPanel } from "./settings/PreferencesSettingsPanel";
 import { useWorkbenchRealtime } from "./realtime/useWorkbenchRealtime";
 import { appBranding } from "./branding/appBranding";
@@ -138,11 +143,14 @@ const WIKI_PAGES = [
   { key: "../../docs/wiki/uat-demo-readiness.md", title: "UAT Demo Readiness", group: "User Guidance", audience: "user" },
   { key: "../../docs/import-export-template-user-manual.md", title: "Import, Merge, And Export", group: "User Guidance", audience: "user" },
   { key: "../../docs/wiki/user-manual/borehole-workbench.md", title: "Workbench User Manual", group: "User Guidance", audience: "user" },
+  { key: "../../docs/wiki/user-manual/illustrated-user-manual.md", title: "User Manual (illustrated)", group: "User Guidance", audience: "user" },
   { key: "../../docs/stakeholder-value-discussion-guide.md", title: "Business Value Discussion", group: "Business Value", audience: "user" },
   { key: "../../docs/demo-script-coal-borehole-workflow.md", title: "Demo Workflow Script", group: "Business Value", audience: "user" },
   { key: "../../docs/ai-assisted-coal-geology-use-cases.md", title: "AI Use Cases", group: "Business Value", audience: "user" },
   { key: "../../docs/wiki/architecture/system-workflows.md", title: "System Workflows", group: "Developer", audience: "developer" },
   { key: "../../docs/wiki/architecture/backend-architecture.md", title: "Backend Architecture", group: "Developer", audience: "developer" },
+  { key: "../../docs/wiki/architecture/access-control.md", title: "Access Control", group: "Developer", audience: "developer" },
+  { key: "../../docs/wiki/architecture/poc-hardening-2026-12.md", title: "PoC Hardening (Dec 2026)", group: "Developer", audience: "developer" },
   { key: "../../docs/wiki/architecture/frontend-architecture.md", title: "Frontend Architecture", group: "Developer", audience: "developer" },
   { key: "../../docs/wiki/architecture/workbench-interaction-architecture.md", title: "Workbench Interactions", group: "Developer", audience: "developer" },
   { key: "../../docs/wiki/architecture/geophysical-pdf-import.md", title: "Geophysical PDF Import", group: "Developer", audience: "developer" },
@@ -265,6 +273,9 @@ export function App() {
   const [selectedDisplayLayoutIds, setSelectedDisplayLayoutIds] = useState<Record<string, number | null>>({});
   const [displayChoice, setDisplayChoice] = useState<DisplayChoice>("saved");
   const [userPreferences, setUserPreferences] = useState<UserPreferences>(DEFAULT_USER_PREFERENCES);
+  useEffect(() => {
+    usePreferencesStore.getState().setPreferences(userPreferences);
+  }, [userPreferences]);
   const [displayEditorOpen, setDisplayEditorOpen] = useState(false);
   const [boreholeDialogOpen, setBoreholeDialogOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
@@ -280,9 +291,33 @@ export function App() {
   );
   const [session, setSession] = useState<AuthSession | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
-  const { selectedInterval, setSelectedInterval, selectedDepth, setSelectedDepth, selectedImage, setSelectedImage } =
-    useWorkbenchStore();
-  const { selectedRemarkGroup, setSelectedRemarkGroup } = useWorkbenchStore();
+  const sessionPermissions = session?.permissions;
+  useEffect(() => {
+    usePermissionsStore.getState().setPermissions(sessionPermissions ?? []);
+  }, [sessionPermissions]);
+  // Menus follow the Access Matrix; the server enforces the same permissions on every route.
+  const can = (permission: string) => (sessionPermissions ?? []).includes(permission);
+  useEffect(() => {
+    if (!sessionPermissions) return;
+    const allowed = (permission: string) => sessionPermissions.includes(permission);
+    // A saved view can point at a screen this role may not open (for example after a role change).
+    if ((view === "import" && !allowed("import.manage")) || (view === "export" && !allowed("export.manage")) || (view === "displayEditor" && !allowed("workspace.edit"))) {
+      setView("landing");
+    }
+    const tabAllowed =
+      settingsTab === "preferences" ||
+      (settingsTab === "users" ? allowed("settings.users") : allowed("settings.access"));
+    if (!tabAllowed) setSettingsTab("preferences");
+  }, [sessionPermissions, settingsTab, view]);
+  // Subscribe to individual fields only. Reading the whole store re-rendered the entire app on every
+  // hover and click in a log, which froze the workbench for over a second per click.
+  const selectedInterval = useWorkbenchStore((state) => state.selectedInterval);
+  const setSelectedInterval = useWorkbenchStore((state) => state.setSelectedInterval);
+  const setSelectedDepth = useWorkbenchStore((state) => state.setSelectedDepth);
+  const selectedImage = useWorkbenchStore((state) => state.selectedImage);
+  const setSelectedImage = useWorkbenchStore((state) => state.setSelectedImage);
+  const selectedRemarkGroup = useWorkbenchStore((state) => state.selectedRemarkGroup);
+  const setSelectedRemarkGroup = useWorkbenchStore((state) => state.setSelectedRemarkGroup);
   const updatePreferencesMutation = useMutation({
     mutationFn: updateCurrentUserPreferences,
     onSuccess: (user) => {
@@ -399,6 +434,14 @@ export function App() {
     staleTime: 0,
   });
   const activeId = boreholeSelectionReady ? boreholeId : null;
+  // The Import queue reads this small list directly, so it updates right after an upload, process or
+  // merge (including failures) instead of waiting for the whole workbench payload to reload.
+  const sourceFilesQuery = useQuery({
+    queryKey: ["source-files", activeId],
+    queryFn: () => listSourceFiles(activeId as number),
+    enabled: isAuthed && Boolean(activeId) && view === "import",
+  });
+  const refreshSourceFiles = () => void queryClient.invalidateQueries({ queryKey: ["source-files", activeId] });
   const selectedDisplayLayoutId = activeId ? selectedDisplayLayoutIds[String(activeId)] ?? null : null;
   const selectedBorehole = boreholes.data?.find((item) => item.id === activeId) ?? null;
   const correlationIds = useMemo(() => (boreholes.data ?? []).map((item) => item.id), [boreholes.data]);
@@ -442,8 +485,10 @@ export function App() {
   const users = useQuery({
     queryKey: queryKeys.users,
     queryFn: listUsers,
-    enabled: isAuthed && session?.user.role === "system_admin",
-    staleTime: 30_000,
+    enabled: isAuthed && (session?.permissions ?? []).includes("settings.users"),
+    // Failed sign-ins and locks happen elsewhere, so refetch while the Users screen is open.
+    staleTime: 0,
+    refetchInterval: view === "settings" && settingsTab === "users" ? 15_000 : false,
   });
   const qualitySettings = useQuery({
     queryKey: queryKeys.qualitySettings,
@@ -539,6 +584,7 @@ export function App() {
     onSuccess: () => invalidateBoreholeData(activeId),
   });
   const createExport = useMutation({
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.exportJobs(activeId) }),
     mutationFn: (payload:
       | string
       | {
@@ -556,11 +602,22 @@ export function App() {
   });
   const approveExport = useMutation({
     mutationFn: () => approveBoreholeForExport(activeId as number),
-    onSuccess: () => {
+    onSuccess: (status) => {
+      // Show the new status at once; reloading a large borehole takes several seconds.
+      queryClient.setQueriesData<BoreholeWorkbench>({ queryKey: queryKeys.workbench(activeId).slice(0, 2) }, (current) =>
+        current ? { ...current, workflow_status: status.workflow_status } : current,
+      );
       void queryClient.invalidateQueries({ queryKey: queryKeys.boreholes });
       invalidateBoreholeData(activeId);
     },
   });
+  // Approval and export messages belong to one borehole; clear them when another is opened.
+  const resetApproveExport = approveExport.reset;
+  const resetCreateExport = createExport.reset;
+  useEffect(() => {
+    resetApproveExport();
+    resetCreateExport();
+  }, [activeId, resetApproveExport, resetCreateExport]);
   const saveDisplayLayout = useMutation({
     mutationFn: (layout: DisplayLayout) =>
       updateDisplayLayout(layout.id, {
@@ -616,6 +673,7 @@ export function App() {
     },
   });
   const registerSourceFile = useMutation({
+    onSettled: () => refreshSourceFiles(),
     mutationFn: (payload: {
       file_type: string;
       original_name: string;
@@ -677,6 +735,7 @@ export function App() {
     },
   });
   const uploadFile = useMutation({
+    onSettled: () => refreshSourceFiles(),
     mutationFn: (payload: { file_type: string; file: File }) =>
       uploadSourceFile({
         borehole_id: activeId ?? null,
@@ -689,10 +748,12 @@ export function App() {
     },
   });
   const processFile = useMutation({
+    onSettled: () => refreshSourceFiles(),
     mutationFn: (sourceFileId: number) => processSourceFile(sourceFileId),
     onSuccess: () => invalidateBoreholeData(activeId, true),
   });
   const importBoreholeFile = useMutation({
+    onSettled: () => refreshSourceFiles(),
     mutationFn: (sourceFileId: number) => importSourceFileAsBorehole(sourceFileId),
     onSuccess: (result) => {
       setPersistedBorehole(result.borehole_id);
@@ -703,6 +764,7 @@ export function App() {
     },
   });
   const mergeSourceFile = useMutation({
+    onSettled: () => refreshSourceFiles(),
     mutationFn: (payload: {
       sourceFileId: number;
       options?: {
@@ -726,7 +788,7 @@ export function App() {
     mutationFn: (payload: { username: string; password: string }) => login(payload.username, payload.password),
     onSuccess: (result) => {
       setAuthToken(result.token);
-      setSession({ user: result.user, expires_at: result.expires_at, client_type: "web" });
+      setSession({ user: result.user, expires_at: result.expires_at, client_type: "web", permissions: result.permissions ?? [] });
       setAuthError(null);
       void queryClient.invalidateQueries({ queryKey: queryKeys.authSession });
       void queryClient.invalidateQueries({ queryKey: queryKeys.boreholes });
@@ -811,32 +873,15 @@ export function App() {
     onSuccess: () => setPasswordDialogOpen(false),
   });
 
-  const selectedCoreImage = useMemo(() => {
-    if (!workbench.data) return null;
-    if (selectedDepth !== null) {
-      return (
-        workbench.data.core_images.find(
-          (image) =>
-            image.from_depth !== null &&
-            image.to_depth !== null &&
-            image.from_depth <= selectedDepth &&
-            image.to_depth >= selectedDepth,
-        ) ?? null
-      );
-    }
-    if (!selectedInterval) return null;
-    return (
-      workbench.data.core_images.find((image) => image.box_number === selectedInterval.image_box) ??
-      workbench.data.core_images.find(
-        (image) =>
-          image.from_depth !== null &&
-          image.to_depth !== null &&
-          image.from_depth <= selectedInterval.from_depth &&
-          image.to_depth >= selectedInterval.from_depth,
-      ) ??
-      null
-    );
-  }, [selectedDepth, selectedInterval, workbench.data]);
+  const coreImages = workbench.data?.core_images;
+  // Selecting the image (not the depth) keeps the app from re-rendering while the clicked depth stays in one corebox.
+  const selectedCoreImage = useWorkbenchStore(
+    useCallback(
+      (state: { selectedDepth: number | null; selectedInterval: LithologyInterval | null }) =>
+        coreImageForSelection(coreImages, state.selectedDepth, state.selectedInterval),
+      [coreImages],
+    ),
+  );
   const runtimeWorkbenchData = useMemo(() => {
     if (!workbench.data || displayChoice !== "default") return workbench.data;
     return {
@@ -907,12 +952,16 @@ export function App() {
           <button type="button" className={view === "workbench" ? "active" : ""} disabled={!activeId} onClick={() => openWorkbench()}>
             <span><PanelTop size={17} strokeWidth={2.1} /></span><b>Workbench</b>
           </button>
-          <button type="button" className={view === "import" ? "active" : ""} onClick={() => navigateTo("import")}>
-            <span><Upload size={17} strokeWidth={2.1} /></span><b>Import</b>
-          </button>
-          <button type="button" className={view === "export" ? "active" : ""} onClick={() => navigateTo("export")} disabled={!activeId}>
-            <span><Download size={17} strokeWidth={2.1} /></span><b>Export</b>
-          </button>
+          {can("import.manage") && (
+            <button type="button" className={view === "import" ? "active" : ""} onClick={() => navigateTo("import")}>
+              <span><Upload size={17} strokeWidth={2.1} /></span><b>Import</b>
+            </button>
+          )}
+          {can("export.manage") && (
+            <button type="button" className={view === "export" ? "active" : ""} onClick={() => navigateTo("export")} disabled={!activeId}>
+              <span><Download size={17} strokeWidth={2.1} /></span><b>Export</b>
+            </button>
+          )}
           <button type="button" className={view === "correlation" ? "active" : ""} onClick={() => navigateTo("correlation")} disabled={!correlationIds.length}>
             <span><GitCompareArrows size={17} strokeWidth={2.1} /></span><b>Correlation</b>
           </button>
@@ -924,52 +973,59 @@ export function App() {
                 setSettingsMenuOpen((open) => !open);
                 if (view !== "settings") navigateTo("settings");
               }}
-              disabled={session.user.role !== "system_admin"}
             >
               <span><Settings size={17} strokeWidth={2.1} /></span><b>Settings</b>
             </button>
             {settingsMenuOpen && (
               <div className="app-subnav" aria-label="Settings">
-                <button
-                  type="button"
-                  className={view === "settings" && settingsTab === "users" ? "active" : ""}
-                  onClick={() => {
-                    setSettingsTab("users");
-                    navigateTo("settings");
-                  }}
-                >
-                  Users
-                </button>
-                <button
-                  type="button"
-                  className={view === "settings" && settingsTab === "roles" ? "active" : ""}
-                  onClick={() => {
-                    setSettingsTab("roles");
-                    navigateTo("settings");
-                  }}
-                >
-                  Roles
-                </button>
-                <button
-                  type="button"
-                  className={view === "settings" && settingsTab === "access" ? "active" : ""}
-                  onClick={() => {
-                    setSettingsTab("access");
-                    navigateTo("settings");
-                  }}
-                >
-                  Access Matrix
-                </button>
-                <button
-                  type="button"
-                  className={view === "settings" && settingsTab === "quality" ? "active" : ""}
-                  onClick={() => {
-                    setSettingsTab("quality");
-                    navigateTo("settings");
-                  }}
-                >
-                  Quality Rules
-                </button>
+                {can("settings.users") && (
+                  <button
+                    type="button"
+                    className={view === "settings" && settingsTab === "users" ? "active" : ""}
+                    onClick={() => {
+                      setSettingsTab("users");
+                      navigateTo("settings");
+                    }}
+                  >
+                    Users
+                  </button>
+                )}
+                {can("settings.access") && (
+                  <button
+                    type="button"
+                    className={view === "settings" && settingsTab === "roles" ? "active" : ""}
+                    onClick={() => {
+                      setSettingsTab("roles");
+                      navigateTo("settings");
+                    }}
+                  >
+                    Roles
+                  </button>
+                )}
+                {can("settings.access") && (
+                  <button
+                    type="button"
+                    className={view === "settings" && settingsTab === "access" ? "active" : ""}
+                    onClick={() => {
+                      setSettingsTab("access");
+                      navigateTo("settings");
+                    }}
+                  >
+                    Access Matrix
+                  </button>
+                )}
+                {can("settings.access") && (
+                  <button
+                    type="button"
+                    className={view === "settings" && settingsTab === "quality" ? "active" : ""}
+                    onClick={() => {
+                      setSettingsTab("quality");
+                      navigateTo("settings");
+                    }}
+                  >
+                    Quality Rules
+                  </button>
+                )}
                 <button
                   type="button"
                   className={view === "settings" && settingsTab === "preferences" ? "active" : ""}
@@ -983,7 +1039,7 @@ export function App() {
               </div>
             )}
           </div>
-          <button
+          {can("workspace.edit") && <button
             type="button"
             className={view === "displayEditor" ? "active" : ""}
             disabled={!activeId}
@@ -993,7 +1049,7 @@ export function App() {
             }}
           >
             <span><SlidersHorizontal size={17} strokeWidth={2.1} /></span><b>Display setup</b>
-          </button>
+          </button>}
           <button type="button" className={view === "wiki" ? "active" : ""} onClick={() => navigateTo("wiki")}>
             <span><BookOpenText size={17} strokeWidth={2.1} /></span><b>Wiki</b>
           </button>
@@ -1216,7 +1272,7 @@ export function App() {
       )}
       {view === "import" && runtimeWorkbenchData && (
         <ImportCenter
-          data={runtimeWorkbenchData}
+          data={sourceFilesQuery.data ? { ...runtimeWorkbenchData, source_files: sourceFilesQuery.data } : runtimeWorkbenchData}
           importProfiles={importProfiles.data}
           registering={registerSourceFile.isPending}
           uploading={uploadFile.isPending}
@@ -1283,6 +1339,10 @@ export function App() {
                 : null
           }
           onCreate={(payload) => createExport.mutate(payload)}
+          approvalMessage={
+            approveExport.error ? apiErrorMessage(approveExport.error) : approveExport.data?.message ?? null
+          }
+          exportError={createExport.error ? apiErrorMessage(createExport.error) : null}
           onApprove={() => approveExport.mutate()}
           onSaveExportProfile={(payload, onSaved) => {
             archiveExportProfile.reset();
@@ -1731,6 +1791,37 @@ function renderMarkdown(markdown: string) {
       continue;
     }
 
+    if (/^-{3,}$/.test(trimmed)) {
+      nodes.push(<hr key={`hr-${index}`} />);
+      index += 1;
+      continue;
+    }
+
+    // A standalone image line, optionally followed by a blank line and an *italic* caption.
+    const imageMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
+    if (imageMatch) {
+      const captionLine = !lines[index + 1]?.trim() ? lines[index + 2]?.trim() ?? "" : "";
+      const caption = /^\*[^*].*\*$/.test(captionLine) ? captionLine.slice(1, -1) : null;
+      nodes.push(
+        <figure key={`figure-${index}`} className="wiki-figure">
+          <img src={imageMatch[2]} alt={imageMatch[1]} loading="lazy" />
+          {caption && <figcaption>{renderInlineMarkdown(caption)}</figcaption>}
+        </figure>,
+      );
+      index += caption ? 3 : 1;
+      continue;
+    }
+
+    if (trimmed.startsWith(">")) {
+      const noteLines = [];
+      while (index < lines.length && lines[index].trim().startsWith(">")) {
+        noteLines.push(lines[index].trim().replace(/^>\s?/, ""));
+        index += 1;
+      }
+      nodes.push(<blockquote key={`note-${index}`} className="wiki-note">{renderInlineMarkdown(noteLines.join(" "))}</blockquote>);
+      continue;
+    }
+
     if (trimmed.startsWith("```")) {
       const language = trimmed.slice(3).trim();
       const codeLines = [];
@@ -1789,12 +1880,14 @@ function renderMarkdown(markdown: string) {
     }
 
     if (/^\d+\.\s/.test(trimmed)) {
+      // Keep the numbering when a list resumes after a nested bullet list.
+      const start = Number(trimmed.match(/^(\d+)\./)?.[1] ?? 1);
       const items = [];
       while (index < lines.length && /^\d+\.\s/.test(lines[index].trim())) {
         items.push(lines[index].trim().replace(/^\d+\.\s/, ""));
         index += 1;
       }
-      nodes.push(<ol key={`ol-${index}`}>{items.map((item, itemIndex) => <li key={itemIndex}>{renderInlineMarkdown(item)}</li>)}</ol>);
+      nodes.push(<ol key={`ol-${index}`} start={start}>{items.map((item, itemIndex) => <li key={itemIndex}>{renderInlineMarkdown(item)}</li>)}</ol>);
       continue;
     }
 
@@ -1824,10 +1917,17 @@ function splitMarkdownRow(row: string) {
 }
 
 function renderInlineMarkdown(text: string) {
-  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).filter(Boolean);
+  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)\s]+\)|\*[^*\s][^*]*\*)/g).filter(Boolean);
   return parts.map((part, index) => {
     if (part.startsWith("`") && part.endsWith("`")) return <code key={index}>{part.slice(1, -1)}</code>;
     if (part.startsWith("**") && part.endsWith("**")) return <strong key={index}>{part.slice(2, -2)}</strong>;
+    const link = part.match(/^\[([^\]]+)\]\(([^)\s]+)\)$/);
+    if (link) {
+      // In-page anchors have no target in the wiki view, so they stay as plain text.
+      if (link[2].startsWith("#")) return <span key={index}>{link[1]}</span>;
+      return <a key={index} href={link[2]} target="_blank" rel="noreferrer">{link[1]}</a>;
+    }
+    if (part.length > 2 && part.startsWith("*") && part.endsWith("*")) return <em key={index}>{part.slice(1, -1)}</em>;
     return <span key={index}>{part}</span>;
   });
 }
@@ -2670,6 +2770,10 @@ function LandingPage({
   onOpen,
   onManageDisplay,
 }: LandingPageProps) {
+  const canImport = useCan("import.manage");
+  const canExport = useCan("export.manage");
+  const canEdit = useCan("workspace.edit");
+  const canCreateBorehole = canEdit || canImport;
   const active = boreholes.filter((item) => item.workflow_status !== "approved_for_export");
   const historic = boreholes.filter((item) => item.workflow_status === "approved_for_export");
   const totalDepth = boreholes.reduce((sum, item) => sum + item.total_depth, 0);
@@ -2690,14 +2794,18 @@ function LandingPage({
           </div>
         </div>
         <div className="pwa-action-strip dashboard-widget" aria-label="UAT quick actions">
-          <button type="button" onClick={() => onNavigate("import")}>
-            <Upload size={18} strokeWidth={2.1} />
-            <span>Capture / Upload</span>
-          </button>
-          <button type="button" onClick={onCreateBorehole}>
-            <Building2 size={18} strokeWidth={2.1} />
-            <span>New Borehole</span>
-          </button>
+          {canImport && (
+            <button type="button" onClick={() => onNavigate("import")}>
+              <Upload size={18} strokeWidth={2.1} />
+              <span>Capture / Upload</span>
+            </button>
+          )}
+          {canCreateBorehole && (
+            <button type="button" onClick={onCreateBorehole}>
+              <Building2 size={18} strokeWidth={2.1} />
+              <span>New Borehole</span>
+            </button>
+          )}
           <button type="button" disabled={!selectedBorehole} onClick={() => selectedBorehole && onOpen(selectedBorehole.id)}>
             <PanelTop size={18} strokeWidth={2.1} />
             <span>Review Log</span>
@@ -2706,10 +2814,12 @@ function LandingPage({
             <GitCompareArrows size={18} strokeWidth={2.1} />
             <span>Correlate</span>
           </button>
-          <button type="button" disabled={!selectedBorehole} onClick={() => onNavigate("export")}>
-            <Download size={18} strokeWidth={2.1} />
-            <span>Export</span>
-          </button>
+          {canExport && (
+            <button type="button" disabled={!selectedBorehole} onClick={() => onNavigate("export")}>
+              <Download size={18} strokeWidth={2.1} />
+              <span>Export</span>
+            </button>
+          )}
         </div>
         {!loading && (
           <BoreholeMapWidget
@@ -2767,19 +2877,23 @@ function LandingPage({
             </select>
           </label>
           <div className="setup-actions">
-            <button type="button" onClick={onCreateBorehole}>
-              New Borehole
-            </button>
+            {canCreateBorehole && (
+              <button type="button" onClick={onCreateBorehole}>
+                New Borehole
+              </button>
+            )}
             <button type="button" disabled={!selectedBorehole} onClick={() => selectedBorehole && onOpen(selectedBorehole.id)}>
               Open Workbench
             </button>
-            <button
-              type="button"
-              disabled={!selectedBorehole}
-              onClick={() => selectedBorehole && onManageDisplay(selectedBorehole.id)}
-            >
-              Manage Display
-            </button>
+            {canEdit && (
+              <button
+                type="button"
+                disabled={!selectedBorehole}
+                onClick={() => selectedBorehole && onManageDisplay(selectedBorehole.id)}
+              >
+                Manage Display
+              </button>
+            )}
           </div>
         </div>
         {!loading && (
@@ -2824,6 +2938,7 @@ function BoreholeGroup({
   onOpen: (id: number) => void;
   onManageDisplay: (id: number) => void;
 }) {
+  const canEditDisplay = useCan("workspace.edit");
   const [page, setPage] = useState(0);
   const pageCount = Math.max(1, Math.ceil(boreholes.length / pageSize));
   const safePage = Math.min(page, pageCount - 1);
@@ -2895,20 +3010,53 @@ function BoreholeGroup({
               >
                 Select
               </button>
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onManageDisplay(item.id);
-                }}
-              >
-                Manage Display
-              </button>
+              {canEditDisplay && (
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onManageDisplay(item.id);
+                  }}
+                >
+                  Manage Display
+                </button>
+              )}
             </span>
           </div>
         ))}
         {!boreholes.length && <div className="empty">No boreholes in this group.</div>}
       </div>
     </section>
+  );
+}
+
+function coreImageForSelection(
+  coreImages: CoreImage[] | undefined,
+  selectedDepth: number | null,
+  selectedInterval: LithologyInterval | null,
+): CoreImage | null {
+  if (!coreImages) return null;
+  if (selectedDepth !== null) {
+    return (
+      coreImages.find(
+        (image) =>
+          image.from_depth !== null &&
+          image.to_depth !== null &&
+          image.from_depth <= selectedDepth &&
+          image.to_depth >= selectedDepth,
+      ) ?? null
+    );
+  }
+  if (!selectedInterval) return null;
+  return (
+    coreImages.find((image) => image.box_number === selectedInterval.image_box) ??
+    coreImages.find(
+      (image) =>
+        image.from_depth !== null &&
+        image.to_depth !== null &&
+        image.from_depth <= selectedInterval.from_depth &&
+        image.to_depth >= selectedInterval.from_depth,
+    ) ??
+    null
   );
 }

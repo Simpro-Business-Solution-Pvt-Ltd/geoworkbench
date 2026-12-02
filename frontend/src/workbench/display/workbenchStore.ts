@@ -37,6 +37,9 @@ type WorkbenchState = {
   tooltipsEnabled: boolean;
   hiddenRuntimeCurves: Record<string, boolean>;
   mode: "runtime" | "edit";
+  /** A depth cross-section card is open; curve hover tooltips stay hidden so they do not cover it. */
+  depthInspectionOpen: boolean;
+  setDepthInspectionOpen: (open: boolean) => void;
 } & WorkbenchActions;
 
 export const useWorkbenchStore = create<WorkbenchState>((set) => ({
@@ -50,6 +53,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
   tooltipsEnabled: true,
   hiddenRuntimeCurves: {},
   mode: "runtime",
+  depthInspectionOpen: false,
   setSelectedInterval: (selectedInterval) => set({ selectedInterval }),
   setSelectedDepth: (selectedDepth) => set({ selectedDepth }),
   setSelectedImage: (selectedImage) => set({ selectedImage }),
@@ -72,4 +76,5 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
     })),
   resetRuntimeCurves: () => set({ hiddenRuntimeCurves: {}, hoveredObject: null }),
   setMode: (mode) => set({ mode }),
+  setDepthInspectionOpen: (depthInspectionOpen) => set({ depthInspectionOpen }),
 }));

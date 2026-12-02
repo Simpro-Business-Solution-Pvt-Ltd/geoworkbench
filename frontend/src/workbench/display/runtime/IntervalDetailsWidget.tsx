@@ -12,6 +12,22 @@ import { buildBoreholeMetadata, MetadataField } from "./intervalMetadata";
 import { RuntimeWidgetFrame } from "./RuntimeWidgetFrame";
 import type { DisplayRuntimeProps } from "./runtimeTypes";
 import { intervalAtDepth as findIntervalAtDepth } from "../../core/depthInspectionModel";
+import { useUserPreferences } from "../../../preferences/preferencesStore";
+import { useCan } from "../../../auth/permissionsStore";
+import { formatDepthFixed, formatDepthRange } from "../../../preferences/userPreferences";
+
+/** Runtime parameters captured with a field interval in the PWA, e.g. "Water level: 8.2 m · Drilling status: Drilling". */
+function runtimeParameterText(attributes: Record<string, unknown> | null | undefined): string | null {
+  const parameters = attributes?.runtime_parameters;
+  if (!Array.isArray(parameters) || !parameters.length) return null;
+  return parameters
+    .map((item) => {
+      const parameter = item as { name?: unknown; value?: unknown; unit?: unknown };
+      const unit = parameter.unit ? ` ${String(parameter.unit)}` : "";
+      return `${String(parameter.name ?? "")}: ${String(parameter.value ?? "")}${unit}`;
+    })
+    .join(" · ");
+}
 
 function metadataText(attributes: Record<string, unknown> | null | undefined, key: string): string {
   const value = attributes?.[key];
@@ -31,6 +47,8 @@ function auditFieldSummary(audit: { after_values: Record<string, unknown> }): st
 
 export function IntervalDetailsWidget({ title, ...props }: DisplayRuntimeProps & { title: string }) {
   const selectedDepth = useWorkbenchStore((state) => state.selectedDepth);
+  const preferences = useUserPreferences();
+  const canEdit = useCan("workspace.edit");
   const setSelectedInterval = useWorkbenchStore((state) => state.setSelectedInterval);
   const intervalAtDepth = useMemo(() => {
     if (selectedDepth === null) return null;
@@ -69,7 +87,7 @@ export function IntervalDetailsWidget({ title, ...props }: DisplayRuntimeProps &
         {!interval && (
           <div className="empty">
             {selectedDepth !== null
-              ? `No lithology interval at ${selectedDepth.toFixed(2)} m.`
+              ? `No lithology interval at ${formatDepthFixed(selectedDepth, preferences)}.`
               : "Select an interval or curve point."}
           </div>
         )}
@@ -77,11 +95,11 @@ export function IntervalDetailsWidget({ title, ...props }: DisplayRuntimeProps &
           <>
             <div className={`interval-card ${isCorrectedInterval(interval) ? "corrected" : ""}`}>
               <small>
-                {selectedDepth !== null ? `Ruler depth ${selectedDepth.toFixed(2)} m` : "Selected interval"} ·{" "}
+                {selectedDepth !== null ? `Ruler depth ${formatDepthFixed(selectedDepth, preferences)}` : "Selected interval"} ·{" "}
                 {selectedDepth !== null ? "containing interval" : "stored selection"}
               </small>
               <strong>
-                {interval.from_depth} m - {interval.to_depth} m
+                {formatDepthRange(interval.from_depth, interval.to_depth, preferences)}
               </strong>
               <span>
                 {interval.lithology_code} · {interval.lithology_label}
@@ -106,7 +124,7 @@ export function IntervalDetailsWidget({ title, ...props }: DisplayRuntimeProps &
               {latestCorrection && <small>{correctionChangePreview(latestCorrection)}</small>}
             </div>
             <div className="field-grid">
-              <MetadataField label="Thickness" value={`${(interval.to_depth - interval.from_depth).toFixed(2)} m`} />
+              <MetadataField label="Thickness" value={formatDepthFixed(interval.to_depth - interval.from_depth, preferences)} />
               <MetadataField label="Data stage" value={intervalStageLabel(interval)} />
               <MetadataField label="Stage source" value={metadataText(interval.attributes, "stage_source_type")} />
               <MetadataField label="Logged color" value={interval.logged_color || "-"} />
@@ -119,6 +137,9 @@ export function IntervalDetailsWidget({ title, ...props }: DisplayRuntimeProps &
               <MetadataField label="Core box" value={coreImage ? `Box ${coreImage.box_number}` : "-"} />
               <MetadataField label="Features" value={interval.structural_features || "-"} full />
               <MetadataField label="Remarks" value={interval.remark || "-"} full />
+              {runtimeParameterText(interval.attributes) && (
+                <MetadataField label="Runtime parameters (field)" value={runtimeParameterText(interval.attributes) ?? "-"} full />
+              )}
               <MetadataField
                 label="Source"
                 value={`${props.data.source_workbook || "-"} · sheet ${props.data.source_sheet || "-"} · row ${interval.source_row ?? "-"}`}
@@ -133,20 +154,25 @@ export function IntervalDetailsWidget({ title, ...props }: DisplayRuntimeProps &
               >
                 <img src={coreImage.url} alt={`Corebox ${coreImage.box_number}`} />
                 <span>
-                  Corebox {coreImage.box_number} · {coreImage.from_depth} m - {coreImage.to_depth} m
+                  Corebox {coreImage.box_number} ·{" "}
+                  {coreImage.from_depth !== null && coreImage.to_depth !== null
+                    ? formatDepthRange(coreImage.from_depth, coreImage.to_depth, preferences)
+                    : "depth not mapped"}
                 </span>
               </button>
             )}
             <div className="interval-actions">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedInterval(interval);
-                  setEditorOpen(true);
-                }}
-              >
-                Edit correction
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedInterval(interval);
+                    setEditorOpen(true);
+                  }}
+                >
+                  Edit correction
+                </button>
+              )}
             </div>
             <details className="metadata-collapsible">
               <summary>Borehole metadata</summary>

@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.core.realtime import publish_workbench_event
 from app.db.session import get_db
-from app.domains.auth.router import current_user
+from app.domains.auth.router import current_user, require_permission
 from app.domains.mobile import service
 from app.domains.mobile.schemas import (
     MobileBoreholeCreate,
@@ -11,7 +11,7 @@ from app.domains.mobile.schemas import (
     MobileFieldSubmissionCreate,
     MobileSubmissionOut,
 )
-from app.domains.imports.service import upload_source_file
+from app.domains.imports.service import PHOTO_FILE_TYPES, link_photo_as_core_image, upload_source_file
 
 router = APIRouter()
 
@@ -50,7 +50,7 @@ def _submission_out(
     )
 
 
-@router.post("/boreholes", response_model=MobileSubmissionOut)
+@router.post("/boreholes", dependencies=[Depends(require_permission("mobile.capture"))], response_model=MobileSubmissionOut)
 def create_mobile_borehole(
     payload: MobileBoreholeCreate,
     db: Session = Depends(get_db),
@@ -76,7 +76,7 @@ def create_mobile_borehole(
     )
 
 
-@router.post("/field-submissions", response_model=MobileSubmissionOut)
+@router.post("/field-submissions", dependencies=[Depends(require_permission("mobile.capture"))], response_model=MobileSubmissionOut)
 def submit_field_data(
     payload: MobileFieldSubmissionCreate,
     db: Session = Depends(get_db),
@@ -105,7 +105,7 @@ def submit_field_data(
     )
 
 
-@router.post("/demo-copy", response_model=MobileSubmissionOut)
+@router.post("/demo-copy", dependencies=[Depends(require_permission("mobile.capture"))], response_model=MobileSubmissionOut)
 def create_demo_copy(
     payload: MobileDemoCopyCreate,
     db: Session = Depends(get_db),
@@ -134,18 +134,27 @@ def create_demo_copy(
     )
 
 
-@router.post("/uploads")
+@router.post("/uploads", dependencies=[Depends(require_permission("mobile.capture"))])
 def upload_mobile_file(
     file: UploadFile = File(...),
     file_type: str = Form(...),
     borehole_id: int | None = Form(default=None),
     client_photo_id: str | None = Form(default=None),
+    from_depth: float | None = Form(default=None),
+    to_depth: float | None = Form(default=None),
     db: Session = Depends(get_db),
     user=Depends(current_user),
 ) -> dict:
-    source_file = upload_source_file(
-        db, file=file, file_type=file_type, borehole_id=borehole_id, client_photo_id=client_photo_id
-    )
+    try:
+        source_file = upload_source_file(
+            db, file=file, file_type=file_type, borehole_id=borehole_id, client_photo_id=client_photo_id
+        )
+        # Photos become core images straight away (optionally at the depth the geologist entered),
+        # so the central team sees them in Coreboxes without a manual processing step.
+        if source_file.file_type in PHOTO_FILE_TYPES and source_file.borehole_id is not None:
+            link_photo_as_core_image(db, source_file, from_depth=from_depth, to_depth=to_depth)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     publish_workbench_event(
         "workbench.mobile.file_uploaded",
         borehole_id=source_file.borehole_id,

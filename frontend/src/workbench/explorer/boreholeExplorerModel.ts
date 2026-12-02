@@ -1,3 +1,5 @@
+import { usePreferencesStore } from "../../preferences/preferencesStore";
+import { formatDepthFixed } from "../../preferences/userPreferences";
 import type {
   AiSuggestion,
   BoreholeWorkbench,
@@ -400,7 +402,9 @@ function depthCoverage(items: Array<{ from_depth: number; to_depth: number }>) {
 }
 
 function formatDepth(depth: number) {
-  return `${depth.toFixed(depth % 1 === 0 ? 0 : 2)} m`;
+  const preferences = usePreferencesStore.getState().preferences;
+  if (preferences.depthUnit === "m") return `${depth.toFixed(depth % 1 === 0 ? 0 : 2)} m`;
+  return formatDepthFixed(depth, preferences);
 }
 
 function titleFromKey(key: string) {

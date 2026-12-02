@@ -219,6 +219,11 @@ export function ImportCenter({
             <strong>Source Queue</strong>
             <span>{data.source_files.length} files</span>
           </div>
+          {merging && (
+            <p className="merge-progress" role="status">
+              Merging… Large LAS files (hundreds of thousands of samples) can take 10–20 seconds. Keep this page open.
+            </p>
+          )}
           {actionError && (
             <div className="import-action-error" role="alert">
               <span>{actionError}</span>

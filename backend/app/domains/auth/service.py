@@ -255,6 +255,26 @@ def set_role_permissions(db: Session, role_key: str, permissions: list[str]) -> 
     return get_role_permissions(db, role_key)
 
 
+def user_permissions(db: Session, user: User) -> set[str]:
+    """Permission keys granted to the user by the Access Matrix.
+
+    System admins always hold every permission so an administrator can never lock themselves out
+    by editing the matrix. Inactive or unknown roles grant nothing.
+    """
+    if user.role in ADMIN_ROLES:
+        return {permission["key"] for permission in PERMISSION_DEFINITIONS}
+    role = db.scalar(select(Role).where(Role.key == user.role, Role.is_active == 1))
+    if role is None:
+        return set()
+    return set(
+        db.scalars(
+            select(RolePermission.permission_key).where(
+                RolePermission.role_id == role.id, RolePermission.enabled == 1
+            )
+        )
+    )
+
+
 def require_admin(user: User) -> None:
     if user.role not in ADMIN_ROLES:
         raise PermissionError("System admin role required")

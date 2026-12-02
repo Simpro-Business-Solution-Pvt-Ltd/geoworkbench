@@ -79,7 +79,7 @@ export function DisplaySettingsPanel({
         <button type="button" disabled={saving || !draft} onClick={() => draft && onSave(draft)}>
           {saving ? "Saving..." : "Save layout"}
         </button>
-        <button type="button" disabled={resetting} onClick={onReset}>
+        <button type="button" disabled={resetting} onClick={() => window.confirm("Reset this display to the default layout? Your widget, track and curve changes to this display will be replaced.") && onReset()}>
           {resetting ? "Resetting..." : "Reset default"}
         </button>
       </div>

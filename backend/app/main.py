@@ -2,7 +2,7 @@ import logging
 import time
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.db.init_db import init_db
 from app.db.session import engine
 from app.domains.ai.router import router as ai_router
+from app.domains.auth.router import current_user, require_permission
 from app.domains.auth.router import router as auth_router
 from app.domains.boreholes.router import router as borehole_router
 from app.domains.correlation.router import router as correlation_router
@@ -40,16 +41,23 @@ if corebox_asset_root.exists():
     app.mount("/assets/corebox", StaticFiles(directory=corebox_asset_root), name="corebox")
 else:
     logger.warning("optional corebox asset folder not found: %s", corebox_asset_root)
-app.include_router(borehole_router, prefix=f"{settings.api_prefix}/boreholes", tags=["boreholes"])
-app.include_router(ai_router, prefix=f"{settings.api_prefix}/ai", tags=["ai"])
+# Field and central photo uploads become core images; their copies are served from here.
+settings.field_photo_root.mkdir(parents=True, exist_ok=True)
+app.mount("/assets/field-photos", StaticFiles(directory=settings.field_photo_root), name="field-photos")
+# Every data API needs a signed-in user who can view the workspace (Access Matrix "View workspace").
+# Routes that change data add their own permission (see require_permission in each router).
+# Auth handles its own sign-in routes, and realtime authenticates its event stream with a token.
+VIEW_WORKSPACE = [Depends(require_permission("workspace.view"))]
+app.include_router(borehole_router, prefix=f"{settings.api_prefix}/boreholes", tags=["boreholes"], dependencies=VIEW_WORKSPACE)
+app.include_router(ai_router, prefix=f"{settings.api_prefix}/ai", tags=["ai"], dependencies=VIEW_WORKSPACE)
 app.include_router(auth_router, prefix=f"{settings.api_prefix}/auth", tags=["auth"])
-app.include_router(correlation_router, prefix=f"{settings.api_prefix}/correlation", tags=["correlation"])
-app.include_router(exports_router, prefix=f"{settings.api_prefix}/exports", tags=["exports"])
-app.include_router(imports_router, prefix=f"{settings.api_prefix}/imports", tags=["imports"])
-app.include_router(mobile_router, prefix=f"{settings.api_prefix}/mobile", tags=["mobile"])
-app.include_router(quality_router, prefix=f"{settings.api_prefix}/quality-settings", tags=["quality-settings"])
+app.include_router(correlation_router, prefix=f"{settings.api_prefix}/correlation", tags=["correlation"], dependencies=VIEW_WORKSPACE)
+app.include_router(exports_router, prefix=f"{settings.api_prefix}/exports", tags=["exports"], dependencies=VIEW_WORKSPACE)
+app.include_router(imports_router, prefix=f"{settings.api_prefix}/imports", tags=["imports"], dependencies=VIEW_WORKSPACE)
+app.include_router(mobile_router, prefix=f"{settings.api_prefix}/mobile", tags=["mobile"], dependencies=[Depends(current_user)])
+app.include_router(quality_router, prefix=f"{settings.api_prefix}/quality-settings", tags=["quality-settings"], dependencies=VIEW_WORKSPACE)
 app.include_router(realtime_router, prefix=f"{settings.api_prefix}/realtime", tags=["realtime"])
-app.include_router(validation_router, prefix=f"{settings.api_prefix}/validation", tags=["validation"])
+app.include_router(validation_router, prefix=f"{settings.api_prefix}/validation", tags=["validation"], dependencies=VIEW_WORKSPACE)
 
 
 @app.middleware("http")
@@ -91,7 +99,8 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get(f"{settings.api_prefix}/diagnostics/health")
+# Shows storage paths and database errors, so it needs a signed-in user; /health stays public for probes.
+@app.get(f"{settings.api_prefix}/diagnostics/health", dependencies=[Depends(current_user)])
 def diagnostics_health() -> dict:
     database = "ok"
     database_detail = "select 1"

@@ -1,3 +1,6 @@
+import { useEffect, useRef, useState } from "react";
+
+import { useCan } from "../../auth/permissionsStore";
 import type { AiSuggestion, BoreholeAiSummary } from "../../api/types";
 import { useWorkbenchStore } from "../display/workbenchStore";
 
@@ -58,9 +61,19 @@ export function AiWorkflowPanel({
   onAccept,
   onReject,
 }: Props) {
+  const canReview = useCan("ai.review");
   const selectedAiSuggestion = useWorkbenchStore((state) => state.selectedAiSuggestion);
   const openSuggestions = suggestions.filter((suggestion) => suggestion.status === "open");
   const reviewFocus = reviewFocusItems(summary);
+  // Generating rebuilds the list from the current data, which often gives the same suggestions.
+  // Say what came out, so it does not look like nothing happened.
+  const wasGenerating = useRef(false);
+  const [generatedAt, setGeneratedAt] = useState<Date | null>(null);
+  useEffect(() => {
+    if (wasGenerating.current && !generating) setGeneratedAt(new Date());
+    wasGenerating.current = generating;
+  }, [generating]);
+  const manualOnly = openSuggestions.filter((suggestion) => !suggestion.patch).length;
   const orderedSuggestions = selectedAiSuggestion
     ? [
         ...suggestions.filter((suggestion) => suggestion.id === selectedAiSuggestion.id),
@@ -70,9 +83,18 @@ export function AiWorkflowPanel({
 
   return (
     <div className="ai-panel">
-      <button type="button" className="full-width-action" disabled={generating} onClick={onGenerate}>
-        {generating ? "Generating suggestions..." : "Generate AI review"}
-      </button>
+      {canReview && (
+        <button type="button" className="full-width-action" disabled={generating} onClick={onGenerate}>
+          {generating ? "Generating suggestions..." : "Generate AI review"}
+        </button>
+      )}
+      {generatedAt && !generating && (
+        <p className="ai-generated-note" role="status">
+          Review updated at {generatedAt.toLocaleTimeString()}: {openSuggestions.length} open suggestion
+          {openSuggestions.length === 1 ? "" : "s"}
+          {manualOnly ? `, ${manualOnly} need a manual correction` : ""}.
+        </p>
+      )}
       <div className="ai-summary">
         <strong>Assistant Summary</strong>
         {provider && (
@@ -84,8 +106,8 @@ export function AiWorkflowPanel({
         <p>{summary?.summary ?? "Run validation and generate suggestions to prepare an assistant review."}</p>
         {reviewFocus.length > 0 && (
           <div className="ai-review-focus-list">
-            {reviewFocus.map((item) => (
-              <article key={`${item.priority}:${item.title}`} className={`ai-review-focus ${item.priority ?? "watch"}`}>
+            {reviewFocus.map((item, index) => (
+              <article key={`${index}:${item.priority}:${item.title}`} className={`ai-review-focus ${item.priority ?? "watch"}`}>
                 <strong>{item.title}</strong>
                 {item.evidence && <small>{item.evidence}</small>}
                 {item.action && <span>{item.action}</span>}
@@ -136,15 +158,20 @@ export function AiWorkflowPanel({
             {suggestion.patch && (
               <code>{Object.entries(suggestion.patch).map(([key, value]) => `${key}: ${value}`).join(", ")}</code>
             )}
-            {suggestion.status === "open" && (
+            {canReview && suggestion.status === "open" && (
               <div className="ai-suggestion-actions">
-                <button
-                  type="button"
-                  disabled={acting || !suggestion.patch}
-                  onClick={() => onAccept(suggestion.id)}
-                >
-                  Accept
-                </button>
+                {suggestion.patch ? (
+                  <button type="button" disabled={acting} onClick={() => onAccept(suggestion.id)}>
+                    Accept
+                  </button>
+                ) : (
+                  <span
+                    className="ai-manual-hint"
+                    title="No automatic fix for this suggestion. Correct the interval with Edit correction, then reject this suggestion or leave it open."
+                  >
+                    Needs manual correction
+                  </span>
+                )}
                 <button type="button" disabled={acting} onClick={() => onReject(suggestion.id)}>
                   Reject
                 </button>

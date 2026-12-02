@@ -58,6 +58,8 @@ def test_las_source_file_merges_curves_into_existing_borehole(tmp_path: Path) ->
         assert updated_file.status == "merged"
         assert summary["merge_mode"] == "las_curves"
         assert summary["depth_range"] == {"from": 0.0, "to": 2.0}
+        db.refresh(borehole)
+        assert borehole.total_depth == 100  # a total depth the geologist entered is kept
         assert [(curve["key"], curve["samples"]) for curve in summary["curves"]] == [
             ("gamma", 3),
             ("resistivity", 2),

@@ -50,6 +50,24 @@ def current_user(
     return user
 
 
+def require_permission(*permission_keys: str):
+    """Dependency that allows the request when the user holds any of the given permissions.
+
+    Permissions come from the Access Matrix (Settings -> Access Matrix), see
+    service.user_permissions. Use it on every route that reads or changes borehole data.
+    """
+
+    def dependency(user=Depends(current_user), db: Session = Depends(get_db)):
+        if not service.user_permissions(db, user).intersection(permission_keys):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Permission required: {' or '.join(permission_keys)}",
+            )
+        return user
+
+    return dependency
+
+
 def admin_user(user=Depends(current_user)):
     try:
         service.require_admin(user)
@@ -64,7 +82,12 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenOut:
         user, session = service.login(db, payload.username, payload.password)
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
-    return TokenOut(token=session.token, user=user, expires_at=session.expires_at.isoformat())
+    return TokenOut(
+        token=session.token,
+        user=user,
+        expires_at=session.expires_at.isoformat(),
+        permissions=sorted(service.user_permissions(db, user)),
+    )
 
 
 @router.get("/entra/login")
@@ -114,6 +137,7 @@ def me(
         user=user,
         expires_at=session.expires_at.isoformat(),
         client_type=session.client_type,
+        permissions=sorted(service.user_permissions(db, user)),
     )
 
 
@@ -135,7 +159,7 @@ def roles(db: Session = Depends(get_db), _: object = Depends(current_user)) -> l
 def create_role(
     payload: RoleCreateRequest,
     db: Session = Depends(get_db),
-    _: object = Depends(admin_user),
+    _: object = Depends(require_permission("settings.access")),
 ) -> RoleOut:
     try:
         return service.create_role(
@@ -154,7 +178,7 @@ def update_role(
     role_key: str,
     payload: RoleUpdateRequest,
     db: Session = Depends(get_db),
-    _: object = Depends(admin_user),
+    _: object = Depends(require_permission("settings.access")),
 ) -> RoleOut:
     try:
         return service.update_role(
@@ -177,7 +201,7 @@ def permissions(_: object = Depends(current_user)) -> list[PermissionOut]:
 def role_access(
     role_key: str,
     db: Session = Depends(get_db),
-    _: object = Depends(admin_user),
+    _: object = Depends(require_permission("settings.access")),
 ) -> RoleAccessOut:
     try:
         return RoleAccessOut(
@@ -193,7 +217,7 @@ def update_role_access(
     role_key: str,
     payload: RoleAccessUpdateRequest,
     db: Session = Depends(get_db),
-    _: object = Depends(admin_user),
+    _: object = Depends(require_permission("settings.access")),
 ) -> RoleAccessOut:
     try:
         return RoleAccessOut(
@@ -205,7 +229,7 @@ def update_role_access(
 
 
 @router.get("/users", response_model=list[UserOut])
-def users(db: Session = Depends(get_db), _: object = Depends(admin_user)) -> list[UserOut]:
+def users(db: Session = Depends(get_db), _: object = Depends(require_permission("settings.users"))) -> list[UserOut]:
     return service.list_users(db)
 
 
@@ -213,7 +237,7 @@ def users(db: Session = Depends(get_db), _: object = Depends(admin_user)) -> lis
 def create_user(
     payload: UserCreateRequest,
     db: Session = Depends(get_db),
-    _: object = Depends(admin_user),
+    _: object = Depends(require_permission("settings.users")),
 ) -> UserOut:
     try:
         return service.create_user(
@@ -235,7 +259,7 @@ def update_user(
     user_id: int,
     payload: UserUpdateRequest,
     db: Session = Depends(get_db),
-    _: object = Depends(admin_user),
+    _: object = Depends(require_permission("settings.users")),
 ) -> UserOut:
     try:
         return service.update_user(
@@ -255,7 +279,7 @@ def update_user(
 def deactivate_user(
     user_id: int,
     db: Session = Depends(get_db),
-    _: object = Depends(admin_user),
+    _: object = Depends(require_permission("settings.users")),
 ) -> UserOut:
     try:
         return service.deactivate_user(db, user_id)
@@ -268,7 +292,7 @@ def reset_user_password(
     user_id: int,
     payload: PasswordResetRequest,
     db: Session = Depends(get_db),
-    _: object = Depends(admin_user),
+    _: object = Depends(require_permission("settings.users")),
 ) -> UserOut:
     try:
         return service.reset_user_password(db, user_id, payload.new_password)
@@ -322,7 +346,12 @@ def verify_mobile_otp(payload: MobileOtpVerifyRequest, db: Session = Depends(get
         user, session = service.verify_mobile_otp(db, payload.username, payload.otp, payload.push_token)
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
-    return TokenOut(token=session.token, user=user, expires_at=session.expires_at.isoformat())
+    return TokenOut(
+        token=session.token,
+        user=user,
+        expires_at=session.expires_at.isoformat(),
+        permissions=sorted(service.user_permissions(db, user)),
+    )
 
 
 @router.post("/mobile/entra-session", response_model=TokenOut)
@@ -334,4 +363,9 @@ def mobile_entra_session(
         user, session = service.login_with_entra_access_token(db, payload.access_token)
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
-    return TokenOut(token=session.token, user=user, expires_at=session.expires_at.isoformat())
+    return TokenOut(
+        token=session.token,
+        user=user,
+        expires_at=session.expires_at.isoformat(),
+        permissions=sorted(service.user_permissions(db, user)),
+    )

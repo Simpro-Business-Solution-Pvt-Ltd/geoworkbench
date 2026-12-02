@@ -39,12 +39,40 @@ const TOKEN_KEY = "geoworkbench.auth.token";
 
 export class ApiError extends Error {
   status: number;
+  /** Raw response body, kept for diagnostics. */
+  body: string;
 
-  constructor(status: number, message: string) {
-    super(message);
+  constructor(status: number, body: string) {
+    super(readableErrorMessage(status, body));
     this.name = "ApiError";
     this.status = status;
+    this.body = body;
   }
+}
+
+/**
+ * Turns a FastAPI error body into a sentence for the screen. Raw JSON such as
+ * {"detail":"Invalid username or password"} used to be shown as-is on the sign-in pages.
+ */
+function readableErrorMessage(status: number, body: string): string {
+  try {
+    const parsed = JSON.parse(body) as { detail?: unknown };
+    if (typeof parsed.detail === "string") return parsed.detail;
+    if (Array.isArray(parsed.detail)) {
+      return parsed.detail
+        .map((item) => {
+          const entry = item as { loc?: unknown[]; msg?: string };
+          const field = Array.isArray(entry.loc) ? entry.loc.filter((part) => part !== "body").join(".") : "";
+          return field ? `${field}: ${entry.msg ?? "invalid"}` : entry.msg ?? "Invalid request";
+        })
+        .join("; ");
+    }
+  } catch {
+    // not JSON
+  }
+  if (body.trim()) return body.trim().slice(0, 300);
+  if (status >= 500) return "The server is not available right now. Try again in a moment.";
+  return `Request failed (${status}).`;
 }
 
 export function isUnauthorizedError(error: unknown): boolean {
@@ -198,6 +226,11 @@ export function createBorehole(payload: BoreholeCreate): Promise<BoreholeListIte
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+/** Light workbench payload for overview screens: at most `sampleLimit` display samples per curve. */
+export function getWorkbenchOverview(boreholeId: number, sampleLimit = 400): Promise<BoreholeWorkbench> {
+  return request<BoreholeWorkbench>(`/boreholes/${boreholeId}/workbench?sample_limit=${sampleLimit}`);
 }
 
 export function getWorkbench(boreholeId: number, displayLayoutId?: number | null): Promise<BoreholeWorkbench> {
@@ -429,6 +462,9 @@ export async function uploadMobileFile(payload: {
   file_type: string;
   file: File;
   client_photo_id?: string;
+  /** Optional photo depth; photos become core images on upload. */
+  from_depth?: number | null;
+  to_depth?: number | null;
 }): Promise<{
   id: number;
   borehole_id: number | null;
@@ -445,6 +481,8 @@ export async function uploadMobileFile(payload: {
   if (payload.client_photo_id) {
     form.append("client_photo_id", payload.client_photo_id);
   }
+  if (payload.from_depth !== null && payload.from_depth !== undefined) form.append("from_depth", String(payload.from_depth));
+  if (payload.to_depth !== null && payload.to_depth !== undefined) form.append("to_depth", String(payload.to_depth));
   const token = getAuthToken();
   const response = await fetch(`${API_BASE}/mobile/uploads`, {
     method: "POST",
@@ -612,6 +650,31 @@ export function createExportJob(
 
 export function exportDownloadUrl(exportJobId: number): string {
   return `${API_BASE}/exports/jobs/${exportJobId}/download`;
+}
+
+/**
+ * Downloads an export file. The download route needs the bearer token, which a plain link cannot
+ * send, so the file is fetched and handed to the browser as a blob.
+ */
+export async function downloadExportJob(exportJobId: number, fileName?: string | null): Promise<void> {
+  const token = getAuthToken();
+  const response = await fetch(exportDownloadUrl(exportJobId), {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
+  if (!response.ok) {
+    throw new ApiError(response.status, await response.text());
+  }
+  const blob = await response.blob();
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const name = fileName || disposition.match(/filename="?([^";]+)"?/)?.[1] || `export-${exportJobId}`;
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function listCorrelationObservations(boreholeIds: number[]): Promise<CorrelationObservation[]> {

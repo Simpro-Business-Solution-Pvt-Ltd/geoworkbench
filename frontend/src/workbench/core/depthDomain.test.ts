@@ -33,6 +33,24 @@ describe("depthDomain", () => {
     expect(inferLogWidgetDepthSpan(sampleWorkbench(), tracks)).toEqual({ fromDepth: 40, toDepth: 320 });
   });
 
+  it("shows the data of a borehole created with total depth 0", () => {
+    const tracks: DisplayTrack[] = [
+      { id: "depth", type: "depthAxis", title: "Depth", visible: true, width: 70 },
+      {
+        id: "curves",
+        type: "curve",
+        title: "Curves",
+        visible: true,
+        width: 260,
+        curves: [{ curveKey: "gamma", label: "Gamma", unit: "API", color: "#aa6633", visible: true, scale: { mode: "manual", min: 0, max: 100 } }],
+      },
+    ];
+    const span = inferLogWidgetDepthSpan({ ...sampleWorkbench(), total_depth: 0 }, tracks);
+
+    expect(span.fromDepth).toBe(0);
+    expect(span.toDepth).toBeGreaterThan(1);
+  });
+
   it("clamps visible windows inside the virtual domain", () => {
     expect(clampDepthWindow({ fromDepth: -10, toDepth: 120 }, { fromDepth: 0, toDepth: 100 })).toEqual({
       fromDepth: 0,

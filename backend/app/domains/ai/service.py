@@ -1,10 +1,10 @@
 import json
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.db.models import AiSuggestion, Borehole, CoreImage, CorrectionAudit, Curve, LithologyInterval, ValidationIssue
+from app.db.models import AiSuggestion, Borehole, CoreImage, CorrectionAudit, Curve, CurveSample, LithologyInterval, ValidationIssue
 from app.domains.ai.review_focus import build_review_focus, review_focus_sentence
 from app.domains.quality.service import get_quality_settings_payload
 from app.services.ai_provider import AiProviderUnavailable, ai_provider_status, local_chat_completion
@@ -21,7 +21,9 @@ def _load_borehole(db: Session, borehole_id: int) -> Borehole:
         .options(
             selectinload(Borehole.lithology_intervals),
             selectinload(Borehole.seam_intervals),
-            selectinload(Borehole.curves).selectinload(Curve.samples),
+            # Samples are summarised with an aggregate query (_curve_sample_stats); loading them as
+            # ORM objects made the summary take about 8 s on a 790k-sample borehole.
+            selectinload(Borehole.curves),
             selectinload(Borehole.core_images),
             selectinload(Borehole.validation_issues),
             selectinload(Borehole.ai_suggestions),
@@ -452,7 +454,8 @@ def summarize_borehole(db: Session, borehole_id: int) -> dict:
             if name and name.strip()
         }
     )
-    curve_coverage = [_curve_coverage_summary(curve) for curve in borehole.curves]
+    sample_stats = _curve_sample_stats(db, [curve.id for curve in borehole.curves])
+    curve_coverage = [_curve_coverage_summary(curve, sample_stats.get(curve.id)) for curve in borehole.curves]
     curve_coverage_text = _curve_coverage_sentence(curve_coverage)
     core_image_status = (
         f"{len(borehole.core_images)} core image record(s) available"
@@ -706,9 +709,24 @@ def summarize_correlation(db: Session, borehole_ids: list[int], focus_seam: str 
     }
 
 
-def _curve_coverage_summary(curve: Curve) -> dict:
-    depths = [sample.depth for sample in curve.samples]
-    if not depths:
+def _curve_sample_stats(db: Session, curve_ids: list[int]) -> dict[int, tuple[int, float, float]]:
+    """curve id -> (sample count, min depth, max depth), computed in the database."""
+    if not curve_ids:
+        return {}
+    rows = db.execute(
+        select(CurveSample.curve_id, func.count(CurveSample.id), func.min(CurveSample.depth), func.max(CurveSample.depth))
+        .where(CurveSample.curve_id.in_(curve_ids))
+        .group_by(CurveSample.curve_id)
+    )
+    return {curve_id: (count, low, high) for curve_id, count, low, high in rows}
+
+
+def _curve_coverage_summary(curve: Curve, stats: tuple[int, float, float] | None = None) -> dict:
+    if stats is None:
+        depths = [sample.depth for sample in curve.samples]
+        stats = (len(depths), min(depths), max(depths)) if depths else (0, None, None)
+    count, low, high = stats
+    if not count:
         return {
             "key": curve.key,
             "label": curve.label,
@@ -719,9 +737,9 @@ def _curve_coverage_summary(curve: Curve) -> dict:
     return {
         "key": curve.key,
         "label": curve.label,
-        "sample_count": len(depths),
-        "from_depth": round(min(depths), 3),
-        "to_depth": round(max(depths), 3),
+        "sample_count": count,
+        "from_depth": round(low, 3),
+        "to_depth": round(high, 3),
     }
 
 

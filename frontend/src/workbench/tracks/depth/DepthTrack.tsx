@@ -3,6 +3,7 @@ import type { LogTrackContext } from "../../core/logTrackContext";
 import { numericRendererSetting } from "../../core/rendererSettings";
 import { TrackFrame } from "../../core/TrackFrame";
 import { buildDepthTickRenderModels } from "./depthRenderModel";
+import { depthUnitFactor } from "../../../preferences/userPreferences";
 
 type Props = {
   data: BoreholeWorkbench;
@@ -13,7 +14,11 @@ type Props = {
 export function DepthTrack({ data, track, context }: Props) {
   const { scale } = context;
   const targetPixelSpacing = numericRendererSetting(track, "targetTickPixelSpacing", 42);
-  const ticks = buildDepthTickRenderModels(scale, { targetPixelSpacing });
+  const ticks = buildDepthTickRenderModels(scale, {
+    targetPixelSpacing,
+    unitFactor: depthUnitFactor({ depthUnit: context.depthUnit }),
+    unitLabel: context.depthUnit,
+  });
 
   return (
     <TrackFrame

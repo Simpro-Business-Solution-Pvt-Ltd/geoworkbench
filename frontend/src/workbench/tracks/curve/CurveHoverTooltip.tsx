@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 
 import type { BoreholeWorkbench } from "../../../api/types";
 import { formatReading, intervalAtDepth } from "../../core/depthInspectionModel";
+import { useUserPreferences } from "../../../preferences/preferencesStore";
+import { convertCurveReading, curveDisplayUnit, formatDepthFixed, formatDepthRange, toDisplayDepth } from "../../../preferences/userPreferences";
 import type { CurveSampleTrackObject } from "./curveHitTestModel";
 
 type Sample = NonNullable<CurveSampleTrackObject["relatedSamples"]>[number];
@@ -14,6 +16,7 @@ export function CurveHoverTooltip({ data, hit, samples }: {
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: 12, top: 12 });
+  const preferences = useUserPreferences();
   const depth = hit.pointerDepth ?? hit.depth;
   const interval = intervalAtDepth(data.lithology_intervals, depth);
   const x = hit.pointerX ?? 0;
@@ -39,12 +42,12 @@ export function CurveHoverTooltip({ data, hit, samples }: {
 
   return createPortal(
     <div ref={panel} role="tooltip" className="curve-tooltip compact" style={position}>
-      <b>Depth {depth.toFixed(3)} m</b>
-      <p>{interval ? `${interval.lithology_label} · ${interval.from_depth}–${interval.to_depth} m` : "No lithology interval"}</p>
-      <table><thead><tr><th>Curve</th><th>Value</th><th>Sample m</th></tr></thead><tbody>
+      <b>Depth {formatDepthFixed(depth, preferences, 3)}</b>
+      <p>{interval ? `${interval.lithology_label} · ${formatDepthRange(interval.from_depth, interval.to_depth, preferences)}` : "No lithology interval"}</p>
+      <table><thead><tr><th>Curve</th><th>Value</th><th>Sample {preferences.depthUnit}</th></tr></thead><tbody>
         {samples.slice(0, 4).map((item) => <tr key={item.curve.key}>
-          <th scope="row">{item.curve.label}<small>{item.curve.unit}</small></th>
-          <td>{formatReading(item.sample.value)}</td><td>{item.sample.depth.toFixed(3)}</td>
+          <th scope="row">{item.curve.label}<small>{curveDisplayUnit(item.curve.unit, preferences)}</small></th>
+          <td>{formatReading(convertCurveReading(item.sample.value, item.curve.unit, preferences).value)}</td><td>{toDisplayDepth(item.sample.depth, preferences).toFixed(3)}</td>
         </tr>)}
       </tbody></table>
       <small>{samples.length > 4 ? `+${samples.length - 4} more · ` : ""}Plot preview · click depth for raw readings</small>

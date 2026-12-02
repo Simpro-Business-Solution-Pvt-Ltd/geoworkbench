@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from app.domains.auth.router import require_permission
 from app.core.realtime import publish_workbench_event
 from app.db.session import get_db
 from app.domains.exports import service
@@ -34,7 +35,7 @@ def list_export_source_fields() -> list[dict]:
     return service.export_source_fields()
 
 
-@router.post("/profiles", response_model=ExportProfileOut, status_code=201)
+@router.post("/profiles", dependencies=[Depends(require_permission("export.manage"))], response_model=ExportProfileOut, status_code=201)
 def create_export_profile(payload: ExportProfileCreate, db: Session = Depends(get_db)) -> ExportProfileOut:
     try:
         profile = service.create_export_profile(
@@ -56,7 +57,7 @@ def create_export_profile(payload: ExportProfileCreate, db: Session = Depends(ge
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.patch("/profiles/{profile_id}", response_model=ExportProfileOut)
+@router.patch("/profiles/{profile_id}", dependencies=[Depends(require_permission("export.manage"))], response_model=ExportProfileOut)
 def update_export_profile(
     profile_id: int, payload: ExportProfilePatch, db: Session = Depends(get_db)
 ) -> ExportProfileOut:
@@ -97,7 +98,7 @@ def list_export_jobs(borehole_id: int, db: Session = Depends(get_db)) -> list[Ex
     return service.list_exports(db, borehole_id)
 
 
-@router.post("/boreholes/{borehole_id}/jobs", response_model=ExportJobOut)
+@router.post("/boreholes/{borehole_id}/jobs", dependencies=[Depends(require_permission("export.manage"))], response_model=ExportJobOut)
 def create_export_job(
     borehole_id: int, payload: ExportRequest, db: Session = Depends(get_db)
 ) -> ExportJobOut:
@@ -126,7 +127,7 @@ def create_export_job(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.get("/jobs/{export_job_id}/download")
+@router.get("/jobs/{export_job_id}/download", dependencies=[Depends(require_permission("export.manage"))])
 def download_export_job(export_job_id: int, db: Session = Depends(get_db)) -> FileResponse:
     try:
         path = service.get_export_path(db, export_job_id)
